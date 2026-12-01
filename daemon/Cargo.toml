@@ -1,0 +1,13 @@
+[package]
+name = "braidwork-daemon"
+version = "0.1.0"
+edition = "2021"
+description = "Cross-platform desktop daemon for Braidwork (Windows & Linux) over braidwork-core"
+
+[[bin]]
+name = "braidworkd"
+path = "src/main.rs"
+
+[dependencies]
+braidwork-core = { path = "../core" }
+prost = "0.13"
