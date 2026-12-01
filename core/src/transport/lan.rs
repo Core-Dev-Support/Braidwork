@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::crypto::DeviceKeys;
@@ -187,6 +188,9 @@ impl Peer {
 /// Значение произвольное, но не бесконечное: опрос не должен вставать.
 const ПРЕДЕЛ_ПРЕРЫВАНИЙ: u32 = 8;
 
+/// Результат фонового TCP-подключения.
+type ConnectOutcome = (u64, SocketAddr, std::io::Result<TcpStream>);
+
 /// Транспорт локальной сети.
 pub struct LanTransport {
     state: TransportState,
@@ -195,6 +199,10 @@ pub struct LanTransport {
     /// Ключи устройства. Приватные не покидают ядро.
     keys: DeviceKeys,
     peers: HashMap<u64, Peer>,
+    /// Исходящие TCP-подключения, ожидающие завершения `connect_timeout` в фоновом потоке.
+    connecting: HashMap<u64, SocketAddr>,
+    connect_tx: mpsc::Sender<ConnectOutcome>,
+    connect_rx: mpsc::Receiver<ConnectOutcome>,
     events: Vec<TransportEvent>,
     /// Имя устройства для объявления.
     display_name: String,
@@ -265,6 +273,8 @@ impl LanTransport {
         // клиенту событием, а не ошибкой возврата.
         let discovery = crate::discovery::UdpDiscovery::bind(DISCOVERY_PORT);
 
+        let (connect_tx, connect_rx) = mpsc::channel();
+
         Ok(LanTransport {
             state: if discovery.is_bound() {
                 TransportState::Announcing
@@ -275,6 +285,9 @@ impl LanTransport {
             discovery,
             keys,
             peers: HashMap::new(),
+            connecting: HashMap::new(),
+            connect_tx,
+            connect_rx,
             events: Vec::new(),
             display_name,
             platform,
@@ -341,61 +354,131 @@ impl LanTransport {
 
     /// Подключается к устройству и начинает рукопожатие.
     ///
-    /// Первое сообщение уходит сразу, а не при следующем `poll`: иначе клиент
-    /// увидел бы событие `Connected` и через миллисекунду — первый байт в
-    /// сокете напарника, без объяснения, почему пауза.
+    /// TCP-подключение с таймаутом 3 с выполняется в отдельном потоке, чтобы
+    /// не блокировать основной цикл опроса и активные соединения к другим
+    /// устройствам. По завершении подключения [`Self::poll`] открывает
+    /// рукопожатие Noise XX или выдаёт `TransportEvent::Closed(NetworkLost)`.
     pub fn connect(&mut self, addr: SocketAddr) -> Result<u64, TransportError> {
         if self.listener.is_none() {
             return Err(TransportError::NotRunning);
         }
 
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| {
-            // Причина пишется в журнал ядра, а не теряется: клиент получает
-            // только общий код, и «недоступно» и «соединение сброшено» выглядели
-            // бы одинаково, хотя чинятся по-разному.
-            crate::android_log::предостережение(
-                &format!("подключение к {addr} не удалось: {e}"),
-            );
-            TransportError::Unreachable(addr)
-        })?;
-        stream.set_nonblocking(true).map_err(TransportError::Io)?;
-        stream.set_nodelay(true).map_err(TransportError::Io)?;
-
-        crate::android_log::инфо(&format!("соединение с {addr} открыто, ждём рукопожатие"));
-
-        let handshake =
-            Handshake::initiate(&self.keys).map_err(|e| TransportError::Other(e.to_string()))?;
         let handle = self.take_handle();
-        let mut peer = Peer {
-            stream,
-            remote: addr,
-            role: Role::Initiator,
-            handle,
-            phase: Phase::Handshake(Box::new(handshake)),
-            reader: FrameReader::new(),
-            outbox: Vec::new(),
-            dead: false,
-            причина: None,
-        };
+        self.connecting.insert(handle, addr);
+        let tx = self.connect_tx.clone();
 
-        // Первый шаг инициатора: «e».
-        let step = peer
-            .phase
-            .as_handshake_mut()
-            .expect("только что создано рукопожатие")
-            .step(&[])
-            .map_err(|e| TransportError::Other(e.to_string()))?;
-        queue_handshake_step(&mut peer.outbox, step)?;
-        peer.сбросить_очередь();
+        std::thread::Builder::new()
+            .name(format!("bw-connect-{handle}"))
+            .spawn(move || {
+                let res = TcpStream::connect_timeout(&addr, Duration::from_secs(3));
+                let _ = tx.send((handle, addr, res));
+            })
+            .map_err(|e| {
+                self.connecting.remove(&handle);
+                TransportError::Io(e)
+            })?;
 
-        self.peers.insert(handle, peer);
-
-        // Событие `Connected` здесь **не** отправляется. TCP-соединение
-        // открыто, но рукопожатие ещё не прошло, а называть устройство «на
-        // связи» рано: через мгновение рукопожатие может провалиться, и
-        // подпись не сойдётся. Событие уходит из `шаг_рукопожатия`, когда
-        // соединение действительно готово к данным.
+        // Событие `Connected` здесь **не** отправляется: TCP-подключение и
+        // рукопожатие Noise XX ещё впереди. До завершения `conn_state`
+        // возвращает `ConnState::Handshaking`.
         Ok(handle)
+    }
+
+    /// Забирает завершившиеся фоновые TCP-подключения и переводит их в фазу рукопожатия.
+    fn drain_connects(&mut self) {
+        while let Ok((handle, addr, res)) = self.connect_rx.try_recv() {
+            // Если клиент уже закрыл соединение или остановил транспорт — молча отбрасываем сокет.
+            if self.connecting.remove(&handle).is_none() {
+                continue;
+            }
+
+            let stream = match res {
+                Ok(s) => s,
+                Err(e) => {
+                    crate::android_log::предостережение(&format!(
+                        "подключение к {addr} не удалось: {e}"
+                    ));
+                    self.events.push(TransportEvent::Closed {
+                        conn: handle,
+                        reason: CloseReason::NetworkLost,
+                        remote: addr,
+                    });
+                    continue;
+                }
+            };
+
+            if let Err(e) = stream
+                .set_nonblocking(true)
+                .and_then(|()| stream.set_nodelay(true))
+            {
+                crate::android_log::предостережение(&format!(
+                    "настройка сокета для {addr} не удалась: {e}"
+                ));
+                self.events.push(TransportEvent::Closed {
+                    conn: handle,
+                    reason: CloseReason::NetworkLost,
+                    remote: addr,
+                });
+                continue;
+            }
+
+            crate::android_log::инфо(&format!("соединение с {addr} открыто, ждём рукопожатие"));
+
+            let handshake = match Handshake::initiate(&self.keys) {
+                Ok(h) => h,
+                Err(e) => {
+                    crate::android_log::предостережение(&format!(
+                        "инициализация рукопожатия с {addr} не удалась: {e}"
+                    ));
+                    self.events.push(TransportEvent::Closed {
+                        conn: handle,
+                        reason: CloseReason::NetworkLost,
+                        remote: addr,
+                    });
+                    continue;
+                }
+            };
+
+            let mut peer = Peer {
+                stream,
+                remote: addr,
+                role: Role::Initiator,
+                handle,
+                phase: Phase::Handshake(Box::new(handshake)),
+                reader: FrameReader::new(),
+                outbox: Vec::new(),
+                dead: false,
+                причина: None,
+            };
+
+            // Первый шаг инициатора: «e».
+            let step_res = peer
+                .phase
+                .as_handshake_mut()
+                .expect("только что создано рукопожатие")
+                .step(&[]);
+            match step_res
+                .map_err(|e| TransportError::Other(e.to_string()))
+                .and_then(|step| {
+                    queue_handshake_step(&mut peer.outbox, step)?;
+                    Ok(())
+                }) {
+                Ok(()) => {
+                    peer.сбросить_очередь();
+                    self.peers.insert(handle, peer);
+                }
+                Err(e) => {
+                    crate::android_log::предостережение(&format!(
+                        "первый шаг рукопожатия с {addr} не удался: {e}"
+                    ));
+                    self.events.push(TransportEvent::Closed {
+                        conn: handle,
+                        reason: CloseReason::NetworkLost,
+                        remote: addr,
+                    });
+                }
+            }
+        }
     }
 
     fn take_handle(&mut self) -> u64 {
@@ -411,6 +494,7 @@ impl LanTransport {
         }
 
         self.announce_if_due();
+        self.drain_connects();
         self.accept_all();
         self.read_discovery();
         self.pump_peers();
@@ -440,6 +524,9 @@ impl LanTransport {
         ) || self.listener.is_none()
         {
             return ConnState::NoTransport;
+        }
+        if self.connecting.contains_key(&conn) {
+            return ConnState::Handshaking;
         }
         match self.peers.get(&conn) {
             None => ConnState::NotFound,
@@ -912,6 +999,9 @@ impl Channel for LanTransport {
     /// а не молчаливая потеря. Клиент шлёт шаги рукопожатия сам, через
     /// [LanTransport::connect] и `poll`.
     fn send(&mut self, conn: u64, payload: &[u8]) -> Result<(), TransportError> {
+        if self.connecting.contains_key(&conn) {
+            return Err(TransportError::Unsupported("рукопожатие не завершено"));
+        }
         let peer = self
             .peers
             .get_mut(&conn)
@@ -944,11 +1034,14 @@ impl Channel for LanTransport {
         // было соединение.
         let remote = match self.peers.remove(&conn) {
             Some(peer) => peer.remote,
-            None => {
-                // Соединения уже нет: событие всё равно нужно, иначе клиент
-                // ждал бы закрытия, которого не будет.
-                return Err(TransportError::NotRunning);
-            }
+            None => match self.connecting.remove(&conn) {
+                Some(remote) => remote,
+                None => {
+                    // Соединения уже нет: событие всё равно нужно, иначе клиент
+                    // ждал бы закрытия, которого не будет.
+                    return Err(TransportError::NotRunning);
+                }
+            },
         };
 
         self.events.push(TransportEvent::Closed {
@@ -961,6 +1054,8 @@ impl Channel for LanTransport {
 
     fn stop(&mut self) -> Result<(), TransportError> {
         self.state = TransportState::Stopping;
+        self.connecting.clear();
+        while self.connect_rx.try_recv().is_ok() {}
         self.peers.clear();
         self.events.clear();
         self.listener = None;
@@ -1098,6 +1193,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         // Убиваем соединение через тот же путь, каким пользовались при разборе
         // кадра: раньше он помечал соединение мёртвым, но не слал `Closed` и не
@@ -1147,6 +1249,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         for _ in 0..3 {
             for событие in a.poll().expect("poll A") {
@@ -1548,6 +1657,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         let mut видел_connect = false;
         let mut видел_incoming = false;
@@ -1735,6 +1851,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         // Один опрос: TCP уже открыт, но ни одного байта рукопожатия ещё не
         // дошло, объявлять устройство «на связи» рано.
@@ -1816,6 +1939,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         // Кладём в очередь заведомо больше, чем сокет примет с ходу, и смотрим,
         // что после одного прохода очередь уменьшилась, а не осталась целиком.
@@ -1864,6 +1994,13 @@ mod tests {
 
         let target = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, b.port());
         let handle = a.connect(target.into()).expect("соединение");
+        for _ in 0..50 {
+            a.drain_connects();
+            if a.peers.contains_key(&handle) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
 
         // Проход 1: B принимает TCP и читает msg1 (отправленный сразу в connect),
         // генерирует msg2 и сразу сбрасывает его в сокет.
@@ -1885,6 +2022,44 @@ mod tests {
         assert!(
             b.peers.values().any(|p| matches!(p.phase, Phase::Data(_))),
             "ответчик не перешёл в режим данных"
+        );
+    }
+
+    #[test]
+    fn неблокирующий_connect_не_тормозит_опрос() {
+        let mut a = транспорт();
+        let mut b = транспорт();
+
+        // TEST-NET-1 (192.0.2.1): без фонового потока connect_timeout держал бы poll/accept 3 секунды.
+        let bad_addr: SocketAddr =
+            std::net::SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 42424).into();
+        let t0 = std::time::Instant::now();
+        let h_bad = a.connect(bad_addr).expect("неблокирующий connect");
+        assert!(
+            t0.elapsed() < Duration::from_millis(200),
+            "connect() не должен блокировать вызывающий поток: {:?}",
+            t0.elapsed()
+        );
+        assert_eq!(a.conn_state(h_bad), ConnState::Handshaking);
+
+        // Пока h_bad ждёт TCP в фоне, живое входящее соединение b -> a должно пройти без задержки.
+        let addr_a = std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, a.port());
+        let h_b = b.connect(addr_a.into()).expect("connect b -> a");
+
+        let mut ready_b = false;
+        let deadline = std::time::Instant::now() + Duration::from_millis(800);
+        while std::time::Instant::now() < deadline && !ready_b {
+            let _ = b.poll().expect("poll b");
+            let _ = a.poll().expect("poll a");
+            if b.conn_state(h_b) == ConnState::Ready {
+                ready_b = true;
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(
+            ready_b,
+            "живое рукопожатие b -> a не должно блокироваться фоновым connect"
         );
     }
 }

@@ -1018,6 +1018,7 @@ class DeviceDiscovery(
     private val connWaitCondition = connWaitLock.newCondition()
     private val reconnectLocks = ConcurrentHashMap<String, Any>()
     private val lastReconnectTriggerMs = ConcurrentHashMap<String, Long>()
+    private val reconnectFailureCount = ConcurrentHashMap<String, Int>()
 
     private fun signalConnStateChanged() {
         connWaitLock.lock()
@@ -1510,13 +1511,17 @@ class DeviceDiscovery(
 
             val now = System.currentTimeMillis()
             val lastTrigger = lastReconnectTriggerMs[peerId] ?: 0L
-            if (now - lastTrigger < 1_200L) return
+            val failures = reconnectFailureCount[peerId] ?: 0
+            // Экспоненциальная задержка между попытками переподключения: 1.2 с → 2.4 с → 4.8 с → 9.6 с → 15 с
+            val cooldownMs = (1_200L shl failures.coerceAtMost(4)).coerceAtMost(15_000L)
+            if (now - lastTrigger < cooldownMs) return
 
             val device = findDeviceForPeer(peerId)
             if (device == null || device.port <= 0 || device.ipv4.all { it.toInt() == 0 }) return
             if (просьбы.any { it.deviceId.идентификатор() == peerId }) return
 
             lastReconnectTriggerMs[peerId] = now
+            reconnectFailureCount[peerId] = (failures + 1).coerceAtMost(8)
             записать("авто-переподключение к $peerId (${device.ipv4.адрес()}:${device.port})")
             просьбы.add(device)
         }
@@ -1727,6 +1732,8 @@ class DeviceDiscovery(
         connУстройства.clear()
         подтверждено.clear()
         отправленоСердцебие.clear()
+        reconnectFailureCount.clear()
+        lastReconnectTriggerMs.clear()
         for (t in activeTransfers.values) {
             synchronized(t.connLock) { t.conn = 0L }
         }
@@ -2694,6 +2701,8 @@ class DeviceDiscovery(
                     }
 
                     записать("рукопожатие прошло с $id на ${событие.ipv4.адрес()} (conn=${событие.conn})")
+                    reconnectFailureCount.remove(id)
+                    lastReconnectTriggerMs.remove(id)
                     подтвержденныеКоннекты[событие.conn] = id
                     connУстройства[id] = событие.conn
                     подтверждено.add(id)
