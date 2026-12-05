@@ -93,6 +93,10 @@ object BraidworkCore {
     /** Предел содержимого буфера обмена. Обязан совпадать с `FL_CLIPBOARD_MAX`. */
     const val CLIPBOARD_MAX = 65536
 
+    /** Предел размера кадра уведомления. Обязан совпадать с `FL_NOTIFICATION_FRAME_MAX`. */
+    const val NOTIFICATION_FRAME_MAX = 16384
+    private const val NOTIF_FIELD_MAX = 4096
+
     /** Предел размера блока файла — 256 КиБ по PROTOCOL.md. */
     const val FILE_BLOCK_MAX = 256 * 1024
 
@@ -888,6 +892,88 @@ object BraidworkCore {
             String(mime, 0, mimeLen[0], Charsets.UTF_8)
     }
 
+    data class NotificationPostData(
+        val key: String,
+        val packageName: String,
+        val title: String,
+        val body: String,
+        val postedMs: Long,
+    )
+
+    fun notificationPostFrame(
+        key: String,
+        packageName: String,
+        title: String,
+        body: String,
+        postedMs: Long,
+    ): ByteArray {
+        ensureLoaded()
+
+        val out = ByteArray(NOTIFICATION_FRAME_MAX)
+        val len = IntArray(1)
+        val status = nativeNotificationPostBuild(key, packageName, title, body, postedMs, out, len)
+        if (status != STATUS_OK) {
+            throw BraidworkException(status, "уведомление не проходит: слишком велико или неверный текст")
+        }
+        return out.copyOf(len[0])
+    }
+
+    fun readNotificationPost(body: ByteArray): NotificationPostData? {
+        ensureLoaded()
+
+        val outKey = ByteArray(NOTIF_FIELD_MAX)
+        val keyLen = IntArray(1)
+        val outPkg = ByteArray(NOTIF_FIELD_MAX)
+        val pkgLen = IntArray(1)
+        val outTitle = ByteArray(NOTIF_FIELD_MAX)
+        val titleLen = IntArray(1)
+        val outBody = ByteArray(NOTIF_FIELD_MAX)
+        val bodyLen = IntArray(1)
+        val postedMs = LongArray(1)
+        val status = nativeNotificationPostRead(
+            body,
+            outKey,
+            keyLen,
+            outPkg,
+            pkgLen,
+            outTitle,
+            titleLen,
+            outBody,
+            bodyLen,
+            postedMs,
+        )
+        if (status != STATUS_OK) return null
+        return NotificationPostData(
+            key = String(outKey, 0, keyLen[0], Charsets.UTF_8),
+            packageName = String(outPkg, 0, pkgLen[0], Charsets.UTF_8),
+            title = String(outTitle, 0, titleLen[0], Charsets.UTF_8),
+            body = String(outBody, 0, bodyLen[0], Charsets.UTF_8),
+            postedMs = postedMs[0],
+        )
+    }
+
+    fun notificationDismissFrame(key: String): ByteArray {
+        ensureLoaded()
+
+        val out = ByteArray(NOTIFICATION_FRAME_MAX)
+        val len = IntArray(1)
+        val status = nativeNotificationDismissBuild(key, out, len)
+        if (status != STATUS_OK) {
+            throw BraidworkException(status, "сброс уведомления не собран")
+        }
+        return out.copyOf(len[0])
+    }
+
+    fun readNotificationDismiss(body: ByteArray): String? {
+        ensureLoaded()
+
+        val outKey = ByteArray(NOTIF_FIELD_MAX)
+        val keyLen = IntArray(1)
+        val status = nativeNotificationDismissRead(body, outKey, keyLen)
+        if (status != STATUS_OK) return null
+        return String(outKey, 0, keyLen[0], Charsets.UTF_8)
+    }
+
     data class FileOfferData(
         val transferId: ByteArray,
         val fileName: String,
@@ -1431,6 +1517,41 @@ object BraidworkCore {
         outContentLen: IntArray,
         outMime: ByteArray,
         outMimeLen: IntArray,
+    ): Int
+
+    private external fun nativeNotificationPostBuild(
+        key: String,
+        pkg: String,
+        title: String,
+        body: String,
+        postedMs: Long,
+        out: ByteArray,
+        outLen: IntArray,
+    ): Int
+
+    private external fun nativeNotificationPostRead(
+        body: ByteArray,
+        outKey: ByteArray,
+        outKeyLen: IntArray,
+        outPkg: ByteArray,
+        outPkgLen: IntArray,
+        outTitle: ByteArray,
+        outTitleLen: IntArray,
+        outBody: ByteArray,
+        outBodyLen: IntArray,
+        outPostedMs: LongArray,
+    ): Int
+
+    private external fun nativeNotificationDismissBuild(
+        key: String,
+        out: ByteArray,
+        outLen: IntArray,
+    ): Int
+
+    private external fun nativeNotificationDismissRead(
+        body: ByteArray,
+        outKey: ByteArray,
+        outKeyLen: IntArray,
     ): Int
     private external fun nativeFileOfferBuild(
         transferId: ByteArray,

@@ -2165,3 +2165,274 @@ pub extern "system" fn Java_com_naua_1braidwork_app_BraidworkCore_nativeFileRece
 ) -> jint {
     unsafe { crate::fl_file_receiver_free(handle as u64) }
 }
+
+/// Собирает кадр `NotificationPost` (`KIND_NOTIFICATION_POST = 48`).
+#[no_mangle]
+pub extern "system" fn Java_com_naua_1braidwork_app_BraidworkCore_nativeNotificationPostBuild<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+    pkg: JString<'local>,
+    title: JString<'local>,
+    body: JString<'local>,
+    posted_ms: jlong,
+    out: JByteArray<'local>,
+    out_len: JIntArray<'local>,
+) -> jint {
+    if out.is_null() || out_len.is_null() {
+        return crate::FL_ERR_INVALID_ARG;
+    }
+    let key_str: String = match env.get_string(&key) {
+        Ok(s) => s.into(),
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let pkg_str: String = match env.get_string(&pkg) {
+        Ok(s) => s.into(),
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let title_str: String = match env.get_string(&title) {
+        Ok(s) => s.into(),
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let body_str: String = match env.get_string(&body) {
+        Ok(s) => s.into(),
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+
+    let mut cap = match env.get_array_length(&out) {
+        Ok(v) if v > 0 => v as usize,
+        _ => return crate::FL_ERR_INVALID_ARG,
+    };
+    let mut buf = vec![0u8; cap];
+    let status = unsafe {
+        crate::fl_notification_post_build(
+            key_str.as_ptr(),
+            key_str.len(),
+            pkg_str.as_ptr(),
+            pkg_str.len(),
+            title_str.as_ptr(),
+            title_str.len(),
+            body_str.as_ptr(),
+            body_str.len(),
+            posted_ms.max(0) as u64,
+            buf.as_mut_ptr(),
+            &mut cap,
+        )
+    };
+    if status != FL_OK {
+        return status;
+    }
+    if env
+        .set_byte_array_region(&out, 0, &to_signed(&buf[..cap]))
+        .is_err()
+        || env
+            .set_int_array_region(&out_len, 0, &[cap as jint])
+            .is_err()
+    {
+        return crate::FL_ERR_INTERNAL;
+    }
+    FL_OK
+}
+
+/// Разбирает тело `NotificationPost` (`KIND_NOTIFICATION_POST = 48`).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_naua_1braidwork_app_BraidworkCore_nativeNotificationPostRead<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    body: JByteArray<'local>,
+    out_key: JByteArray<'local>,
+    out_key_len: JIntArray<'local>,
+    out_pkg: JByteArray<'local>,
+    out_pkg_len: JIntArray<'local>,
+    out_title: JByteArray<'local>,
+    out_title_len: JIntArray<'local>,
+    out_body: JByteArray<'local>,
+    out_body_len: JIntArray<'local>,
+    out_posted_ms: JLongArray<'local>,
+) -> jint {
+    if out_key_len.is_null()
+        || out_pkg_len.is_null()
+        || out_title_len.is_null()
+        || out_body_len.is_null()
+        || out_posted_ms.is_null()
+    {
+        return crate::FL_ERR_INVALID_ARG;
+    }
+    let bytes = match env.convert_byte_array(&body) {
+        Ok(v) => v,
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let key_cap = env.get_array_length(&out_key).unwrap_or(0).max(0) as usize;
+    let pkg_cap = env.get_array_length(&out_pkg).unwrap_or(0).max(0) as usize;
+    let title_cap = env.get_array_length(&out_title).unwrap_or(0).max(0) as usize;
+    let body_cap = env.get_array_length(&out_body).unwrap_or(0).max(0) as usize;
+
+    let mut key_buf = vec![0u8; key_cap.max(1)];
+    let mut pkg_buf = vec![0u8; pkg_cap.max(1)];
+    let mut title_buf = vec![0u8; title_cap.max(1)];
+    let mut body_buf = vec![0u8; body_cap.max(1)];
+    let mut key_len = 0usize;
+    let mut pkg_len = 0usize;
+    let mut title_len = 0usize;
+    let mut body_len = 0usize;
+    let mut posted_ms = 0u64;
+
+    let status = unsafe {
+        crate::fl_notification_post_read(
+            bytes.as_ptr(),
+            bytes.len(),
+            key_buf.as_mut_ptr(),
+            key_cap,
+            &mut key_len,
+            pkg_buf.as_mut_ptr(),
+            pkg_cap,
+            &mut pkg_len,
+            title_buf.as_mut_ptr(),
+            title_cap,
+            &mut title_len,
+            body_buf.as_mut_ptr(),
+            body_cap,
+            &mut body_len,
+            &mut posted_ms,
+        )
+    };
+    if status != FL_OK {
+        return status;
+    }
+
+    if env
+        .set_byte_array_region(&out_key, 0, &to_signed(&key_buf[..key_len.min(key_cap)]))
+        .is_err()
+        || env
+            .set_int_array_region(&out_key_len, 0, &[key_len as jint])
+            .is_err()
+        || env
+            .set_byte_array_region(&out_pkg, 0, &to_signed(&pkg_buf[..pkg_len.min(pkg_cap)]))
+            .is_err()
+        || env
+            .set_int_array_region(&out_pkg_len, 0, &[pkg_len as jint])
+            .is_err()
+        || env
+            .set_byte_array_region(
+                &out_title,
+                0,
+                &to_signed(&title_buf[..title_len.min(title_cap)]),
+            )
+            .is_err()
+        || env
+            .set_int_array_region(&out_title_len, 0, &[title_len as jint])
+            .is_err()
+        || env
+            .set_byte_array_region(
+                &out_body,
+                0,
+                &to_signed(&body_buf[..body_len.min(body_cap)]),
+            )
+            .is_err()
+        || env
+            .set_int_array_region(&out_body_len, 0, &[body_len as jint])
+            .is_err()
+        || env
+            .set_long_array_region(&out_posted_ms, 0, &[posted_ms as jlong])
+            .is_err()
+    {
+        return crate::FL_ERR_INTERNAL;
+    }
+    FL_OK
+}
+
+/// Собирает кадр `NotificationDismiss` (`KIND_NOTIFICATION_DISMISS = 49`).
+#[no_mangle]
+pub extern "system" fn Java_com_naua_1braidwork_app_BraidworkCore_nativeNotificationDismissBuild<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    key: JString<'local>,
+    out: JByteArray<'local>,
+    out_len: JIntArray<'local>,
+) -> jint {
+    if out.is_null() || out_len.is_null() {
+        return crate::FL_ERR_INVALID_ARG;
+    }
+    let key_str: String = match env.get_string(&key) {
+        Ok(s) => s.into(),
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let mut cap = match env.get_array_length(&out) {
+        Ok(v) if v > 0 => v as usize,
+        _ => return crate::FL_ERR_INVALID_ARG,
+    };
+    let mut buf = vec![0u8; cap];
+    let status = unsafe {
+        crate::fl_notification_dismiss_build(
+            key_str.as_ptr(),
+            key_str.len(),
+            buf.as_mut_ptr(),
+            &mut cap,
+        )
+    };
+    if status != FL_OK {
+        return status;
+    }
+    if env
+        .set_byte_array_region(&out, 0, &to_signed(&buf[..cap]))
+        .is_err()
+        || env
+            .set_int_array_region(&out_len, 0, &[cap as jint])
+            .is_err()
+    {
+        return crate::FL_ERR_INTERNAL;
+    }
+    FL_OK
+}
+
+/// Разбирает тело `NotificationDismiss` (`KIND_NOTIFICATION_DISMISS = 49`).
+#[no_mangle]
+pub extern "system" fn Java_com_naua_1braidwork_app_BraidworkCore_nativeNotificationDismissRead<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    body: JByteArray<'local>,
+    out_key: JByteArray<'local>,
+    out_key_len: JIntArray<'local>,
+) -> jint {
+    if out_key_len.is_null() {
+        return crate::FL_ERR_INVALID_ARG;
+    }
+    let bytes = match env.convert_byte_array(&body) {
+        Ok(v) => v,
+        Err(_) => return crate::FL_ERR_INVALID_ARG,
+    };
+    let key_cap = env.get_array_length(&out_key).unwrap_or(0).max(0) as usize;
+    let mut key_buf = vec![0u8; key_cap.max(1)];
+    let mut key_len = 0usize;
+    let status = unsafe {
+        crate::fl_notification_dismiss_read(
+            bytes.as_ptr(),
+            bytes.len(),
+            key_buf.as_mut_ptr(),
+            key_cap,
+            &mut key_len,
+        )
+    };
+    if status != FL_OK {
+        return status;
+    }
+    if env
+        .set_byte_array_region(&out_key, 0, &to_signed(&key_buf[..key_len.min(key_cap)]))
+        .is_err()
+        || env
+            .set_int_array_region(&out_key_len, 0, &[key_len as jint])
+            .is_err()
+    {
+        return crate::FL_ERR_INTERNAL;
+    }
+    FL_OK
+}

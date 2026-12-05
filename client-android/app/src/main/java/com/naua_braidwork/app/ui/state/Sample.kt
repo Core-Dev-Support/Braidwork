@@ -449,9 +449,14 @@ object Sample {
      * читать она станет только после того, как пользователь разрешит доступ в
      * системе. Поэтому статус честно говорит «нужно разрешение».
      */
-    fun notifStatus(): Pair<String, String> =
-        "Доступ к уведомлениям не выдан" to
-            "Нажмите, чтобы открыть настройки системы"
+    fun notifStatus(hasPermission: Boolean = false): Pair<String, String> =
+        if (hasPermission) {
+            "Доступ к уведомлениям выдан" to
+                "Уведомления пересылаются по сети"
+        } else {
+            "Доступ к уведомлениям не выдан" to
+                "Нажмите, чтобы открыть настройки системы"
+        }
 
     fun notifGroups(): List<SubGroup> = listOf(
         SubGroup(
@@ -460,12 +465,12 @@ object Sample {
                 SubRow(
                     "send", "Отправлять на другие устройства",
                     "С телефона на ноутбуки и ПК",
-                    RowEnd.Toggle(false, enabled = false),
+                    RowEnd.Toggle(true, enabled = true),
                 ),
                 SubRow(
                     "recv", "Принимать с других устройств",
                     "Показывать как обычные уведомления",
-                    RowEnd.Toggle(false, enabled = false),
+                    RowEnd.Toggle(true, enabled = true),
                 ),
             ),
         ),

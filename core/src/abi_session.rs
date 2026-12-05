@@ -1313,6 +1313,258 @@ pub unsafe extern "C" fn fl_file_request_read(
     })
 }
 
+/// Максимальный размер кадра уведомления (`NotificationPost` / `NotificationDismiss`).
+pub const NOTIFICATION_FRAME_MAX: usize = 16 * 1024;
+
+/// Максимальная длина одного текстового поля уведомления (чтобы не раздувать кадр).
+const NOTIFICATION_FIELD_MAX: usize = 4096;
+
+/// Собирает кадр `NotificationPost` (`KIND_NOTIFICATION_POST = 48`).
+///
+/// # Safety
+/// Указатели на строки валидны на соответствующие длины; `out_data` — не менее
+/// `NOTIFICATION_FRAME_MAX` байт; `out_len` не null.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fl_notification_post_build(
+    android_key: *const u8,
+    android_key_len: usize,
+    package_name: *const u8,
+    package_name_len: usize,
+    title: *const u8,
+    title_len: usize,
+    body: *const u8,
+    body_len: usize,
+    posted_ms: u64,
+    out_data: *mut u8,
+    out_len: *mut usize,
+) -> FlStatus {
+    guard(|| {
+        if out_data.is_null() || out_len.is_null() {
+            return FL_ERR_INVALID_ARG;
+        }
+        if android_key_len > NOTIFICATION_FIELD_MAX
+            || package_name_len > NOTIFICATION_FIELD_MAX
+            || title_len > NOTIFICATION_FIELD_MAX
+            || body_len > NOTIFICATION_FIELD_MAX
+        {
+            return FL_ERR_INVALID_ARG;
+        }
+        let read_utf8 = |ptr: *const u8, len: usize| -> Result<String, FlStatus> {
+            if len == 0 {
+                return Ok(String::new());
+            }
+            if ptr.is_null() {
+                return Err(FL_ERR_INVALID_ARG);
+            }
+            std::str::from_utf8(std::slice::from_raw_parts(ptr, len))
+                .map(|s| s.to_owned())
+                .map_err(|_| FL_ERR_INVALID_ARG)
+        };
+
+        let key_str = match read_utf8(android_key, android_key_len) {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let pkg_str = match read_utf8(package_name, package_name_len) {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let title_str = match read_utf8(title, title_len) {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+        let body_str = match read_utf8(body, body_len) {
+            Ok(s) => s,
+            Err(st) => return st,
+        };
+
+        let msg = crate::pb::NotificationPost {
+            android_key: key_str,
+            package_name: pkg_str,
+            title: title_str,
+            body: body_str,
+            posted_ms,
+            ..Default::default()
+        };
+
+        let frame = match crate::frame::encode(
+            crate::pb::MessageKind::KindNotificationPost as i32,
+            0,
+            &msg,
+        ) {
+            Ok(f) => f,
+            Err(_) => return crate::FL_ERR_INTERNAL,
+        };
+        if frame.len() > NOTIFICATION_FRAME_MAX {
+            return FL_ERR_INVALID_ARG;
+        }
+        copy_out(&frame, out_data, out_len)
+    })
+}
+
+/// Разбирает тело `NotificationPost` в ключ, пакет, заголовок, текст и время.
+///
+/// # Safety
+/// `body` валиден на `body_len` байт; выходные указатели длин и `out_posted_ms` не null.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn fl_notification_post_read(
+    body: *const u8,
+    body_len: usize,
+    out_key: *mut u8,
+    key_cap: usize,
+    out_key_len: *mut usize,
+    out_pkg: *mut u8,
+    pkg_cap: usize,
+    out_pkg_len: *mut usize,
+    out_title: *mut u8,
+    title_cap: usize,
+    out_title_len: *mut usize,
+    out_body: *mut u8,
+    body_cap: usize,
+    out_body_len: *mut usize,
+    out_posted_ms: *mut u64,
+) -> FlStatus {
+    guard(|| {
+        if out_key_len.is_null()
+            || out_pkg_len.is_null()
+            || out_title_len.is_null()
+            || out_body_len.is_null()
+            || out_posted_ms.is_null()
+        {
+            return FL_ERR_INVALID_ARG;
+        }
+        if body.is_null() && body_len > 0 {
+            return FL_ERR_INVALID_ARG;
+        }
+        let bytes = if body_len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(body, body_len)
+        };
+        let msg = match crate::pb::NotificationPost::decode(bytes) {
+            Ok(m) => m,
+            Err(_) => return FL_ERR_INVALID_ARG,
+        };
+
+        let copy_field = |src: &[u8], dst: *mut u8, cap: usize, out_len: *mut usize| -> FlStatus {
+            *out_len = src.len();
+            if cap == 0 {
+                return FL_OK;
+            }
+            if dst.is_null() || cap < src.len() {
+                return FL_ERR_INVALID_ARG;
+            }
+            if !src.is_empty() {
+                std::slice::from_raw_parts_mut(dst, src.len()).copy_from_slice(src);
+            }
+            FL_OK
+        };
+
+        let s1 = copy_field(msg.android_key.as_bytes(), out_key, key_cap, out_key_len);
+        if s1 != FL_OK {
+            return s1;
+        }
+        let s2 = copy_field(msg.package_name.as_bytes(), out_pkg, pkg_cap, out_pkg_len);
+        if s2 != FL_OK {
+            return s2;
+        }
+        let s3 = copy_field(msg.title.as_bytes(), out_title, title_cap, out_title_len);
+        if s3 != FL_OK {
+            return s3;
+        }
+        let s4 = copy_field(msg.body.as_bytes(), out_body, body_cap, out_body_len);
+        if s4 != FL_OK {
+            return s4;
+        }
+        *out_posted_ms = msg.posted_ms;
+        FL_OK
+    })
+}
+
+/// Собирает кадр `NotificationDismiss` (`KIND_NOTIFICATION_DISMISS = 49`).
+///
+/// # Safety
+/// `android_key` валиден на `android_key_len` байт; `out_data` не меньше `NOTIFICATION_FRAME_MAX`; `out_len` не null.
+#[no_mangle]
+pub unsafe extern "C" fn fl_notification_dismiss_build(
+    android_key: *const u8,
+    android_key_len: usize,
+    out_data: *mut u8,
+    out_len: *mut usize,
+) -> FlStatus {
+    guard(|| {
+        if out_data.is_null() || out_len.is_null() || android_key_len > NOTIFICATION_FIELD_MAX {
+            return FL_ERR_INVALID_ARG;
+        }
+        let key_str = if android_key_len == 0 {
+            String::new()
+        } else {
+            if android_key.is_null() {
+                return FL_ERR_INVALID_ARG;
+            }
+            match std::str::from_utf8(std::slice::from_raw_parts(android_key, android_key_len)) {
+                Ok(s) => s.to_owned(),
+                Err(_) => return FL_ERR_INVALID_ARG,
+            }
+        };
+
+        let msg = crate::pb::NotificationDismiss {
+            android_key: key_str,
+        };
+        let frame = match crate::frame::encode(
+            crate::pb::MessageKind::KindNotificationDismiss as i32,
+            0,
+            &msg,
+        ) {
+            Ok(f) => f,
+            Err(_) => return crate::FL_ERR_INTERNAL,
+        };
+        copy_out(&frame, out_data, out_len)
+    })
+}
+
+/// Разбирает тело `NotificationDismiss` в ключ уведомления.
+///
+/// # Safety
+/// `body` валиден на `body_len` байт; `out_key_len` не null.
+#[no_mangle]
+pub unsafe extern "C" fn fl_notification_dismiss_read(
+    body: *const u8,
+    body_len: usize,
+    out_key: *mut u8,
+    key_cap: usize,
+    out_key_len: *mut usize,
+) -> FlStatus {
+    guard(|| {
+        if out_key_len.is_null() || (body.is_null() && body_len > 0) {
+            return FL_ERR_INVALID_ARG;
+        }
+        let bytes = if body_len == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(body, body_len)
+        };
+        let msg = match crate::pb::NotificationDismiss::decode(bytes) {
+            Ok(m) => m,
+            Err(_) => return FL_ERR_INVALID_ARG,
+        };
+        let key_bytes = msg.android_key.as_bytes();
+        *out_key_len = key_bytes.len();
+        if key_cap == 0 {
+            return FL_OK;
+        }
+        if out_key.is_null() || key_cap < key_bytes.len() {
+            return FL_ERR_INVALID_ARG;
+        }
+        if !key_bytes.is_empty() {
+            std::slice::from_raw_parts_mut(out_key, key_bytes.len()).copy_from_slice(key_bytes);
+        }
+        FL_OK
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2223,5 +2475,105 @@ mod tests {
         assert_eq!(read_code, FL_OK);
         assert_eq!(&out_tid[..out_tid_len], tid);
         assert_eq!(&out_missing[..out_missing_len], &missing[..]);
+    }
+
+    #[test]
+    fn notification_post_собирается_и_разбирается() {
+        let key = b"0|org.telegram.messenger|42|null|10123";
+        let pkg = b"org.telegram.messenger";
+        let title = "Алиса".as_bytes();
+        let text = "Привет, проверь уведомления!".as_bytes();
+        let posted_ms = 1_765_000_000_000u64;
+
+        let mut frame = vec![0u8; NOTIFICATION_FRAME_MAX];
+        let mut frame_len = 0usize;
+        let st = unsafe {
+            fl_notification_post_build(
+                key.as_ptr(),
+                key.len(),
+                pkg.as_ptr(),
+                pkg.len(),
+                title.as_ptr(),
+                title.len(),
+                text.as_ptr(),
+                text.len(),
+                posted_ms,
+                frame.as_mut_ptr(),
+                &mut frame_len,
+            )
+        };
+        assert_eq!(st, FL_OK);
+
+        let (hdr, body, _) = crate::frame::split(&frame[..frame_len]).unwrap();
+        assert_eq!(hdr.kind, MessageKind::KindNotificationPost as i32);
+
+        let mut out_key = vec![0u8; 256];
+        let mut out_key_len = 0usize;
+        let mut out_pkg = vec![0u8; 256];
+        let mut out_pkg_len = 0usize;
+        let mut out_title = vec![0u8; 256];
+        let mut out_title_len = 0usize;
+        let mut out_body = vec![0u8; 256];
+        let mut out_body_len = 0usize;
+        let mut out_ts = 0u64;
+
+        let st_read = unsafe {
+            fl_notification_post_read(
+                body.as_ptr(),
+                body.len(),
+                out_key.as_mut_ptr(),
+                out_key.len(),
+                &mut out_key_len,
+                out_pkg.as_mut_ptr(),
+                out_pkg.len(),
+                &mut out_pkg_len,
+                out_title.as_mut_ptr(),
+                out_title.len(),
+                &mut out_title_len,
+                out_body.as_mut_ptr(),
+                out_body.len(),
+                &mut out_body_len,
+                &mut out_ts,
+            )
+        };
+        assert_eq!(st_read, FL_OK);
+        assert_eq!(&out_key[..out_key_len], key);
+        assert_eq!(&out_pkg[..out_pkg_len], pkg);
+        assert_eq!(&out_title[..out_title_len], title);
+        assert_eq!(&out_body[..out_body_len], text);
+        assert_eq!(out_ts, posted_ms);
+    }
+
+    #[test]
+    fn notification_dismiss_собирается_и_разбирается() {
+        let key = b"0|org.telegram.messenger|42|null|10123";
+        let mut frame = vec![0u8; NOTIFICATION_FRAME_MAX];
+        let mut frame_len = 0usize;
+        let st = unsafe {
+            fl_notification_dismiss_build(
+                key.as_ptr(),
+                key.len(),
+                frame.as_mut_ptr(),
+                &mut frame_len,
+            )
+        };
+        assert_eq!(st, FL_OK);
+
+        let (hdr, body, _) = crate::frame::split(&frame[..frame_len]).unwrap();
+        assert_eq!(hdr.kind, MessageKind::KindNotificationDismiss as i32);
+
+        let mut out_key = vec![0u8; 256];
+        let mut out_key_len = 0usize;
+        let st_read = unsafe {
+            fl_notification_dismiss_read(
+                body.as_ptr(),
+                body.len(),
+                out_key.as_mut_ptr(),
+                out_key.len(),
+                &mut out_key_len,
+            )
+        };
+        assert_eq!(st_read, FL_OK);
+        assert_eq!(&out_key[..out_key_len], key);
     }
 }

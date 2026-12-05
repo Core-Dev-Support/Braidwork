@@ -1,16 +1,22 @@
 package com.naua_braidwork.app
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ClipData
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
@@ -663,6 +669,34 @@ class DeviceDiscovery(
                 }
             }
 
+            KIND_NOTIFICATION_POST -> {
+                val trust = TrustStore.get(context)
+                val dev = прежние[кто] ?: findDeviceForPeer(кто)
+                val fp = dev?.fingerprint.orEmpty()
+                if (trust.состояние(кто, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) {
+                    записать("ОТКЛОНЕНО: отпечаток $кто изменился! Уведомление не принято")
+                    return
+                }
+                val notif = BraidworkCore.readNotificationPost(кадр.body) ?: return
+                notifsCountCounter.incrementAndGet()
+                val peerName = dev?.name ?: кто
+                записать("от $peerName: уведомление (${notif.packageName})")
+                if (SettingsStore.get(context).notifsRecvEnabled) {
+                    postRelayedNotification(peerName, notif)
+                }
+            }
+
+            KIND_NOTIFICATION_DISMISS -> {
+                val trust = TrustStore.get(context)
+                val dev = прежние[кто] ?: findDeviceForPeer(кто)
+                val fp = dev?.fingerprint.orEmpty()
+                if (trust.состояние(кто, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) {
+                    return
+                }
+                val key = BraidworkCore.readNotificationDismiss(кадр.body) ?: return
+                cancelRelayedNotification(key)
+            }
+
             else -> записать(
                 // Неизвестный тип: это не ошибка и не повод молчать. Напарник
                 // может быть новее, и тогда незнакомый кадр — норма.
@@ -953,6 +987,120 @@ class DeviceDiscovery(
         }
     }
 
+    /** Отправляет уведомление всем подключённым доверенным устройствам. */
+    fun broadcastNotificationPost(
+        key: String,
+        packageName: String,
+        title: String,
+        body: String,
+        postedMs: Long,
+    ) {
+        if (!SettingsStore.get(context).notifsSendEnabled) return
+        val h = хэндл.get()
+        if (h == 0L || !запущен.get()) return
+
+        val safeKey = truncateUtf8Bytes(key, 4000)
+        val safePkg = truncateUtf8Bytes(packageName, 4000)
+        val safeTitle = truncateUtf8Bytes(title, 4000)
+        val safeBody = truncateUtf8Bytes(body, 4000)
+
+        val frame = try {
+            BraidworkCore.notificationPostFrame(safeKey, safePkg, safeTitle, safeBody, postedMs)
+        } catch (_: Exception) {
+            return
+        }
+
+        val trust = TrustStore.get(context)
+        var sentAny = false
+        for ((conn, peerId) in подтвержденныеКоннекты) {
+            if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
+            val fp = (прежние[peerId] ?: findDeviceForPeer(peerId))?.fingerprint.orEmpty()
+            if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
+            try {
+                BraidworkCore.transportSend(h, conn, frame)
+                sentAny = true
+            } catch (_: Exception) {
+            }
+        }
+        if (sentAny) {
+            notifsCountCounter.incrementAndGet()
+        }
+    }
+
+    /** Сообщает подключённым устройствам о снятии уведомления. */
+    fun broadcastNotificationDismiss(key: String) {
+        if (!SettingsStore.get(context).notifsSendEnabled) return
+        val h = хэндл.get()
+        if (h == 0L || !запущен.get()) return
+
+        val safeKey = truncateUtf8Bytes(key, 4000)
+        val frame = try {
+            BraidworkCore.notificationDismissFrame(safeKey)
+        } catch (_: Exception) {
+            return
+        }
+
+        val trust = TrustStore.get(context)
+        for ((conn, peerId) in подтвержденныеКоннекты) {
+            if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
+            val fp = (прежние[peerId] ?: findDeviceForPeer(peerId))?.fingerprint.orEmpty()
+            if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
+            try {
+                BraidworkCore.transportSend(h, conn, frame)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun relayedNotificationId(key: String): Int = (key.hashCode() and 0x7FFF_FFFF) + 100
+
+    private fun postRelayedNotification(peerName: String, notif: BraidworkCore.NotificationPostData) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(RELAY_CHANNEL_ID) == null) {
+            val ch = NotificationChannel(
+                RELAY_CHANNEL_ID,
+                "Уведомления с устройств",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            )
+            nm.createNotificationChannel(ch)
+        }
+        val titleText = notif.title.ifEmpty { notif.packageName }.ifEmpty { peerName }
+        val built = NotificationCompat.Builder(context, RELAY_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("$peerName: $titleText")
+            .setContentText(notif.body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notif.body))
+            .setWhen(if (notif.postedMs > 0L) notif.postedMs else System.currentTimeMillis())
+            .setAutoCancel(true)
+            .build()
+        try {
+            nm.notify(relayedNotificationId(notif.key), built)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun cancelRelayedNotification(key: String) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        nm.cancel(relayedNotificationId(key))
+    }
+
+    private fun truncateUtf8Bytes(input: String, maxBytes: Int): String {
+        val raw = input.toByteArray(Charsets.UTF_8)
+        if (raw.size <= maxBytes) return input
+        var len = maxBytes
+        while (len > 0 && (raw[len].toInt() and 0xC0) == 0x80) {
+            len--
+        }
+        return String(raw, 0, len, Charsets.UTF_8)
+    }
+
     /**
      * Время напарника в его собственном поясе.
      *
@@ -1044,6 +1192,7 @@ class DeviceDiscovery(
     private val bytesTransferredToday = AtomicLong(0L)
     private val filesTransferredCount = AtomicInteger(0)
     private val sentClipboardCount = AtomicInteger(0)
+    private val notifsCountCounter = AtomicInteger(0)
     private val fileTransferExecutor = Executors.newSingleThreadExecutor()
     private val ackRetryExecutor = Executors.newSingleThreadExecutor()
     private val ackScheduledExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -2490,7 +2639,7 @@ class DeviceDiscovery(
             todayBytesText = bytesText,
             clipboardCount = clipCount,
             filesCount = fileCount,
-            notifsCount = 0,
+            notifsCount = notifsCountCounter.get(),
             queueCount = activeCount,
             clipboardProgress = clipProg,
             filesProgress = fileProg,
@@ -2968,6 +3117,9 @@ class DeviceDiscovery(
         const val KIND_FILE_OFFER = 35
         const val KIND_FILE_BLOCK = 36
         const val KIND_FILE_REQUEST = 37
+        const val KIND_NOTIFICATION_POST = 48
+        const val KIND_NOTIFICATION_DISMISS = 49
+        private const val RELAY_CHANNEL_ID = "braidwork_relayed_notifs"
 
         /**
          * Граница «телефон или планшет» в dp.

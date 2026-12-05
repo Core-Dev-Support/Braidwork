@@ -225,6 +225,7 @@ fl_status fl_keys_fingerprint(const uint8_t *blob, size_t blob_len,
  * ошибки сборки, а тихо обрезанный кадр или текст. */
 #define FL_HEARTBEAT_FRAME_MAX 256u
 #define FL_CLIPBOARD_MAX 65536u
+#define FL_NOTIFICATION_FRAME_MAX 16384u
 #define FL_FILE_BLOCK_MAX (256u * 1024u)
 #define FL_FILE_BLOCK_FRAME_MAX (FL_FILE_BLOCK_MAX + 1024u)
 #define FL_FILE_OFFER_FRAME_MAX 4096u
@@ -269,6 +270,30 @@ fl_status fl_clipboard_build(const uint8_t *content, size_t content_len,
 fl_status fl_clipboard_read(const uint8_t *body, size_t body_len,
                             uint8_t *out_content, size_t content_cap, size_t *out_content_len,
                             uint8_t *out_mime, size_t mime_cap, size_t *out_mime_len);
+
+/* Собирает кадр NotificationPost (KIND_NOTIFICATION_POST = 48). */
+fl_status fl_notification_post_build(const uint8_t *android_key, size_t android_key_len,
+                                     const uint8_t *package_name, size_t package_name_len,
+                                     const uint8_t *title, size_t title_len,
+                                     const uint8_t *body, size_t body_len,
+                                     uint64_t posted_ms,
+                                     uint8_t *out_data, size_t *out_len);
+
+/* Разбирает тело NotificationPost в ключ, пакет, заголовок, текст и время. */
+fl_status fl_notification_post_read(const uint8_t *body, size_t body_len,
+                                    uint8_t *out_key, size_t key_cap, size_t *out_key_len,
+                                    uint8_t *out_pkg, size_t pkg_cap, size_t *out_pkg_len,
+                                    uint8_t *out_title, size_t title_cap, size_t *out_title_len,
+                                    uint8_t *out_body, size_t body_cap, size_t *out_body_len,
+                                    uint64_t *out_posted_ms);
+
+/* Собирает кадр NotificationDismiss (KIND_NOTIFICATION_DISMISS = 49). */
+fl_status fl_notification_dismiss_build(const uint8_t *android_key, size_t android_key_len,
+                                        uint8_t *out_data, size_t *out_len);
+
+/* Разбирает тело NotificationDismiss в ключ уведомления. */
+fl_status fl_notification_dismiss_read(const uint8_t *body, size_t body_len,
+                                       uint8_t *out_key, size_t key_cap, size_t *out_key_len);
 
 /* Вычисляет хэш BLAKE3 (32 байта) от переданных данных data_len. */
 fl_status fl_blake3_hash(const uint8_t *data, size_t data_len, uint8_t *out_hash);

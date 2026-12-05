@@ -2,6 +2,7 @@ package com.naua_braidwork.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.naua_braidwork.app.BuildConfig
+import com.naua_braidwork.app.NotificationRelayService
+import com.naua_braidwork.app.SettingsStore
 import com.naua_braidwork.app.TrustStore
 import com.naua_braidwork.app.идентификатор
 import com.naua_braidwork.app.ui.components.BackButton
@@ -312,15 +315,29 @@ fun SubScreen(
             }
 
             Route.NOTIFS -> {
-                val (title, sub) = Sample.notifStatus()
+                val settingsStore = remember { SettingsStore.get(context) }
+                val hasPermission = Settings.Secure.getString(
+                    context.contentResolver,
+                    "enabled_notification_listeners",
+                )?.contains(context.packageName) == true || NotificationRelayService.connected
+                val (title, sub) = Sample.notifStatus(hasPermission)
+                val syncedToggles = notifToggles
+                    .with("send", settingsStore.notifsSendEnabled)
+                    .with("recv", settingsStore.notifsRecvEnabled)
                 NotifsScreen(
                     statusTitle = title,
                     statusSub = sub,
                     groups = Sample.notifGroups(),
-                    toggles = notifToggles,
+                    toggles = syncedToggles,
                     onBack = onBack,
                     onRow = { onRow(it.id) },
-                    onToggle = { id, value -> notifToggles = notifToggles.with(id, value) },
+                    onToggle = { id, value ->
+                        notifToggles = notifToggles.with(id, value)
+                        when (id) {
+                            "send" -> settingsStore.setNotifsSend(value)
+                            "recv" -> settingsStore.setNotifsRecv(value)
+                        }
+                    },
                     onOpenListenerSettings = onOpenListenerSettings,
                 )
             }

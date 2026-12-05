@@ -34,6 +34,14 @@ class SettingsStore private constructor(context: Context) {
     var welcomeSeen: Boolean by mutableStateOf(prefs.getBoolean(KEY_WELCOME, false))
         private set
 
+    /** Отправка уведомлений на другие устройства. */
+    var notifsSendEnabled: Boolean by mutableStateOf(prefs.getBoolean(KEY_NOTIFS_SEND, true))
+        private set
+
+    /** Приём уведомлений с других устройств. */
+    var notifsRecvEnabled: Boolean by mutableStateOf(prefs.getBoolean(KEY_NOTIFS_RECV, true))
+        private set
+
     // Имя не `setTheme`: закрытый сеттер свойства `theme` компилируется в
     // метод с таким же именем, и Kotlin увидит в файле два одинаковых метода.
     fun chooseTheme(value: ThemeChoice) {
@@ -46,9 +54,21 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_WELCOME, true).apply()
     }
 
+    fun setNotifsSend(value: Boolean) {
+        notifsSendEnabled = value
+        prefs.edit().putBoolean(KEY_NOTIFS_SEND, value).apply()
+    }
+
+    fun setNotifsRecv(value: Boolean) {
+        notifsRecvEnabled = value
+        prefs.edit().putBoolean(KEY_NOTIFS_RECV, value).apply()
+    }
+
     companion object {
         private const val KEY_THEME = "theme"
         private const val KEY_WELCOME = "welcome_seen"
+        private const val KEY_NOTIFS_SEND = "notifs_send"
+        private const val KEY_NOTIFS_RECV = "notifs_recv"
 
         @Volatile
         private var instance: SettingsStore? = null

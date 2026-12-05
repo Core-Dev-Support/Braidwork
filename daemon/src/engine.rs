@@ -1,6 +1,9 @@
 use crate::config;
 use crate::ipc::{IpcCommand, IpcRequest};
-use braidwork_core::pb::{ClipboardContent, FileBlock, FileOffer, FileRequest, Hello};
+use braidwork_core::pb::{
+    ClipboardContent, FileBlock, FileOffer, FileRequest, Hello, NotificationDismiss,
+    NotificationPost,
+};
 use braidwork_core::transfer::ack::{
     build_completion_ack, build_file_request_batch, is_transfer_complete_ack,
 };
@@ -25,6 +28,8 @@ const KIND_CLIPBOARD_CONTENT: u32 = 34;
 const KIND_FILE_OFFER: u32 = 35;
 const KIND_FILE_BLOCK: u32 = 36;
 const KIND_FILE_REQUEST: u32 = 37;
+const KIND_NOTIFICATION_POST: u32 = 48;
+const KIND_NOTIFICATION_DISMISS: u32 = 49;
 
 const OUTBOX_HIGH_WATER: usize = 512 * 1024;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -553,6 +558,22 @@ impl DaemonEngine {
                 } else {
                     let _ = out.sender.handle_request(&req);
                     out.all_sent = false;
+                }
+            }
+            KIND_NOTIFICATION_POST => {
+                if let Ok(notif) = NotificationPost::decode(payload) {
+                    println!(
+                        "[braidworkd] <- Notification from {} ({}): {} — {}",
+                        peer_id, notif.package_name, notif.title, notif.body
+                    );
+                }
+            }
+            KIND_NOTIFICATION_DISMISS => {
+                if let Ok(dismiss) = NotificationDismiss::decode(payload) {
+                    println!(
+                        "[braidworkd] <- Notification dismissed from {}: {}",
+                        peer_id, dismiss.android_key
+                    );
                 }
             }
             _ => {}
