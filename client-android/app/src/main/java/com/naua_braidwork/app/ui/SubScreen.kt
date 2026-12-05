@@ -259,7 +259,7 @@ fun SubScreen(
                                 100 -> 0
                                 else -> 20
                             }
-                            settingsStore.setClipboardHistoryLimit(next)
+                            settingsStore.updateClipboardHistoryLimit(next)
                             discovery?.trimClipboardHistory(next)
                             val msg = if (next <= 0) "История буфера отключена" else "Лимит истории: $next записей"
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -270,11 +270,11 @@ fun SubScreen(
                     onToggle = { id, value ->
                         clipboardToggles = clipboardToggles.with(id, value)
                         when (id) {
-                            "cb_on" -> settingsStore.setClipboardAutoSync(value)
-                            "t_text" -> settingsStore.setClipboardSendText(value)
-                            "t_link" -> settingsStore.setClipboardSendLinks(value)
-                            "pw" -> settingsStore.setClipboardSkipPasswords(value)
-                            "hide" -> settingsStore.setClipboardHideHistory(value)
+                            "cb_on" -> settingsStore.updateClipboardAutoSync(value)
+                            "t_text" -> settingsStore.updateClipboardSendText(value)
+                            "t_link" -> settingsStore.updateClipboardSendLinks(value)
+                            "pw" -> settingsStore.updateClipboardSkipPasswords(value)
+                            "hide" -> settingsStore.updateClipboardHideHistory(value)
                         }
                     },
                     onВставить = { id -> discovery?.вставитьПолученное(id) },

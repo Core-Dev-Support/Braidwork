@@ -88,32 +88,32 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_NOTIFS_RECV, value).apply()
     }
 
-    fun setClipboardAutoSync(value: Boolean) {
+    fun updateClipboardAutoSync(value: Boolean) {
         clipboardAutoSync = value
         prefs.edit().putBoolean(KEY_CB_AUTO, value).apply()
     }
 
-    fun setClipboardSendText(value: Boolean) {
+    fun updateClipboardSendText(value: Boolean) {
         clipboardSendText = value
         prefs.edit().putBoolean(KEY_CB_TEXT, value).apply()
     }
 
-    fun setClipboardSendLinks(value: Boolean) {
+    fun updateClipboardSendLinks(value: Boolean) {
         clipboardSendLinks = value
         prefs.edit().putBoolean(KEY_CB_LINKS, value).apply()
     }
 
-    fun setClipboardSkipPasswords(value: Boolean) {
+    fun updateClipboardSkipPasswords(value: Boolean) {
         clipboardSkipPasswords = value
         prefs.edit().putBoolean(KEY_CB_PW, value).apply()
     }
 
-    fun setClipboardHideHistory(value: Boolean) {
+    fun updateClipboardHideHistory(value: Boolean) {
         clipboardHideHistory = value
         prefs.edit().putBoolean(KEY_CB_HIDE, value).apply()
     }
 
-    fun setClipboardHistoryLimit(value: Int) {
+    fun updateClipboardHistoryLimit(value: Int) {
         clipboardHistoryLimit = value
         prefs.edit().putInt(KEY_CB_HISTORY_LIMIT, value).apply()
     }
