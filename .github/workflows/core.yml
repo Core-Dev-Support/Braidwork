@@ -38,6 +38,7 @@ jobs:
         uses: arduino/setup-protoc@v3
         with:
           version: '29'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Кэш cargo
         uses: Swatinem/rust-cache@v2
@@ -106,6 +107,7 @@ jobs:
       - uses: arduino/setup-protoc@v3
         with:
           version: '29'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Android NDK нужен для линкеров: без него кросс-сборка падает на поиске
       # aarch64-linux-android-clang.
@@ -175,6 +177,7 @@ jobs:
         uses: arduino/setup-protoc@v3
         with:
           version: '29'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Кэш cargo
         uses: Swatinem/rust-cache@v2
