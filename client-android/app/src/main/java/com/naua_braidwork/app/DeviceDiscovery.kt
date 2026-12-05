@@ -1014,7 +1014,7 @@ class DeviceDiscovery(
         var sentAny = false
         for ((conn, peerId) in подтвержденныеКоннекты) {
             if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
-            val fp = (прежние[peerId] ?: findDeviceForPeer(peerId))?.fingerprint.orEmpty()
+            val fp = findDeviceForPeer(peerId)?.fingerprint.orEmpty()
             if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
             try {
                 BraidworkCore.transportSend(h, conn, frame)
@@ -1043,7 +1043,7 @@ class DeviceDiscovery(
         val trust = TrustStore.get(context)
         for ((conn, peerId) in подтвержденныеКоннекты) {
             if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
-            val fp = (прежние[peerId] ?: findDeviceForPeer(peerId))?.fingerprint.orEmpty()
+            val fp = findDeviceForPeer(peerId)?.fingerprint.orEmpty()
             if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
             try {
                 BraidworkCore.transportSend(h, conn, frame)

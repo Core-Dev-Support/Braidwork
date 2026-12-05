@@ -315,6 +315,7 @@ fun SubScreen(
             }
 
             Route.NOTIFS -> {
+                val context = LocalContext.current
                 val settingsStore = remember { SettingsStore.get(context) }
                 val hasPermission = Settings.Secure.getString(
                     context.contentResolver,
