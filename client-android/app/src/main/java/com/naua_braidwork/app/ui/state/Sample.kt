@@ -374,7 +374,11 @@ object Sample {
      * и помечать их выключенными было бы ложью — выглядит так, будто человек
      * сам выключил то, что можно включить.
      */
-    fun clipboardGroups(items: List<ClipboardItem> = emptyList()): List<SubGroup> = listOf(
+    fun clipboardGroups(
+        items: List<ClipboardItem> = emptyList(),
+        hideContent: Boolean = false,
+        historyLimit: Int = 20,
+    ): List<SubGroup> = listOf(
         SubGroup(
             title = "Недавнее",
             rows = if (items.isEmpty()) {
@@ -399,7 +403,11 @@ object Sample {
                         RowEnd.Chevron,
                         // Полный текст, а не обрезок: человек вставляет именно
                         // его, и по огрызку нельзя понять, то ли это.
-                        multiline = listOf(предмет.текст),
+                        multiline = if (hideContent) {
+                            listOf("•••••••••••• (нажмите, чтобы вставить)")
+                        } else {
+                            listOf(предмет.текст)
+                        },
                     )
                 }
             },
@@ -410,21 +418,26 @@ object Sample {
                 SubRow(
                     "cb_on", "Сквозной буфер обмена",
                     "Копируешь здесь, вставляешь везде",
-                    RowEnd.Toggle(false, enabled = false),
+                    RowEnd.Toggle(false, enabled = true),
                 ),
                 SubRow(
                     "cb_ask", "Спрашивать перед отправкой",
                     "Подтверждение для каждой копии",
                     RowEnd.Toggle(false, enabled = false),
                 ),
-                SubRow("history", "Хранить историю", "", RowEnd.Chevron),
+                SubRow(
+                    "history",
+                    "Хранить историю",
+                    if (historyLimit <= 0) "Не хранить" else "До $historyLimit записей · нажмите, чтобы изменить",
+                    RowEnd.Chevron,
+                ),
             ),
         ),
         SubGroup(
             title = "Что передавать",
             rows = listOf(
-                SubRow("t_text", "Текст", "", RowEnd.Toggle(false, enabled = false)),
-                SubRow("t_link", "Ссылки", "", RowEnd.Toggle(false, enabled = false)),
+                SubRow("t_text", "Текст", "", RowEnd.Toggle(true, enabled = true)),
+                SubRow("t_link", "Ссылки", "", RowEnd.Toggle(true, enabled = true)),
                 SubRow("t_img", "Изображения", "", RowEnd.Toggle(false, enabled = false)),
                 SubRow("t_file", "Файлы", "", RowEnd.Toggle(false, enabled = false)),
             ),
@@ -435,9 +448,9 @@ object Sample {
                 SubRow(
                     "pw", "Не передавать пароли",
                     "Пропускать данные менеджеров паролей",
-                    RowEnd.Toggle(true),
+                    RowEnd.Toggle(true, enabled = true),
                 ),
-                SubRow("hide", "Скрывать данные в истории", "", RowEnd.Toggle(false, enabled = false)),
+                SubRow("hide", "Скрывать данные в истории", "", RowEnd.Toggle(false, enabled = true)),
             ),
         ),
     )

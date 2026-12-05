@@ -420,3 +420,20 @@ internal fun NeedsAttentionBubble(modifier: Modifier = Modifier) {
         )
     }
 }
+
+@Composable
+internal fun PermissionGrantedBubble(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .background(Color(0xFFE7F7EE), RoundedCornerShape(22.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = IcwCheck,
+            contentDescription = null,
+            tint = Color(0xFF1F8A4D),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -431,20 +432,23 @@ class DeviceDiscovery(
                 // Запоминаем целиком: экран «Буфер обмена» должен показать
                 // именно то, что вставится. Обрезанный для журнала текст в
                 // список не годится.
-                if (полученное.size >= ГЛУБИНА_ПОЛУЧЕННОГО) {
-                    полученное.removeAt(полученное.size - 1)
-                }
-                полученное.add(
-                    0,
-                    ClipboardItem(
-                        id = "cb_" + текст.hashCode().toUInt().toString(16) + "_" +
-                            System.currentTimeMillis(),
-                        текст = текст,
-                        тип = тип,
-                        отКого = кто,
-                        вМс = System.currentTimeMillis(),
+                val limit = SettingsStore.get(context).clipboardHistoryLimit
+                if (limit > 0) {
+                    while (полученное.size >= limit) {
+                        полученное.removeAt(полученное.size - 1)
+                    }
+                    полученное.add(
+                        0,
+                        ClipboardItem(
+                            id = "cb_" + текст.hashCode().toUInt().toString(16) + "_" +
+                                System.currentTimeMillis(),
+                            текст = текст,
+                            тип = тип,
+                            отКого = кто,
+                            вМс = System.currentTimeMillis(),
+                        )
                     )
-                )
+                }
                 вставитьВБуфер(текст, кто, trustState)
             }
 
@@ -978,6 +982,8 @@ class DeviceDiscovery(
                 return@post
             }
             try {
+                lastReceivedClipHash = текст.hashCode()
+                lastReceivedClipAtMs = System.currentTimeMillis()
                 менеджер.setPrimaryClip(ClipData.newPlainText("Braidwork", текст))
                 записать("буфер обмена перезаписан текстом от $кто (сопряжено)")
                 Toast.makeText(context, "Скопировано с $кто: ${текст.кратко()}", Toast.LENGTH_SHORT).show()
@@ -1193,6 +1199,11 @@ class DeviceDiscovery(
     private val filesTransferredCount = AtomicInteger(0)
     private val sentClipboardCount = AtomicInteger(0)
     private val notifsCountCounter = AtomicInteger(0)
+    @Volatile
+    private var lastReceivedClipHash: Int = 0
+    @Volatile
+    private var lastReceivedClipAtMs: Long = 0L
+    private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private val fileTransferExecutor = Executors.newSingleThreadExecutor()
     private val ackRetryExecutor = Executors.newSingleThreadExecutor()
     private val ackScheduledExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
@@ -1461,6 +1472,8 @@ class DeviceDiscovery(
         val менеджер = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: return "буфер обмена недоступен"
         return try {
+            lastReceivedClipHash = предмет.текст.hashCode()
+            lastReceivedClipAtMs = System.currentTimeMillis()
             менеджер.setPrimaryClip(ClipData.newPlainText("Braidwork", предмет.текст))
             записать("вставлено из истории: ${предмет.текст.кратко()}")
             null
@@ -1468,6 +1481,93 @@ class DeviceDiscovery(
             val причина = "буфер обмена не обновлён: ${e.message}"
             записать(причина)
             причина
+        }
+    }
+
+    /** Обрезает историю буфера обмена до заданного лимита. */
+    fun trimClipboardHistory(limit: Int) {
+        if (limit <= 0) {
+            полученное.clear()
+            return
+        }
+        while (полученное.size > limit) {
+            полученное.removeAt(полученное.size - 1)
+        }
+    }
+
+    private fun registerClipboardListener() {
+        if (clipListener != null) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val settings = SettingsStore.get(context)
+            if (!settings.clipboardAutoSync || !запущен.get()) return@OnPrimaryClipChangedListener
+            val clip = try {
+                cm.primaryClip
+            } catch (_: Exception) {
+                null
+            } ?: return@OnPrimaryClipChangedListener
+            if (clip.itemCount <= 0) return@OnPrimaryClipChangedListener
+
+            if (settings.clipboardSkipPasswords) {
+                val extras = clip.description?.extras
+                val isSensitive = extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+                if (isSensitive) return@OnPrimaryClipChangedListener
+            }
+
+            val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) return@OnPrimaryClipChangedListener
+            if (text.hashCode() == lastReceivedClipHash &&
+                (System.currentTimeMillis() - lastReceivedClipAtMs) < 3_000L
+            ) {
+                return@OnPrimaryClipChangedListener
+            }
+
+            val isLink = text.startsWith("http://", ignoreCase = true) ||
+                text.startsWith("https://", ignoreCase = true) ||
+                text.startsWith("www.", ignoreCase = true)
+            if ((isLink && !settings.clipboardSendLinks) || (!isLink && !settings.clipboardSendText)) {
+                return@OnPrimaryClipChangedListener
+            }
+
+            broadcastClipboardText(text)
+        }
+        clipListener = listener
+        cm.addPrimaryClipChangedListener(listener)
+    }
+
+    private fun unregisterClipboardListener() {
+        val listener = clipListener ?: return
+        clipListener = null
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.removePrimaryClipChangedListener(listener)
+    }
+
+    private fun broadcastClipboardText(text: String) {
+        val h = хэндл.get()
+        if (h == 0L || !запущен.get()) return
+        val frame = try {
+            BraidworkCore.clipboardFrame(text, "text/plain")
+        } catch (_: Exception) {
+            return
+        }
+        val trust = TrustStore.get(context)
+        var sentAny = false
+        for ((conn, peerId) in подтвержденныеКоннекты) {
+            if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
+            val fp = findDeviceForPeer(peerId)?.fingerprint.orEmpty()
+            if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
+            try {
+                BraidworkCore.transportSend(h, conn, frame)
+                sentAny = true
+            } catch (_: Exception) {
+            }
+        }
+        if (sentAny) {
+            sentClipboardCount.incrementAndGet()
+            saveStats()
+            записать("буфер отправлен автоматически (${text.length} символов)")
         }
     }
 
@@ -1857,6 +1957,7 @@ class DeviceDiscovery(
         worker.priority = Thread.MIN_PRIORITY + 1
         поток = worker
         worker.start()
+        mainHandler.post { registerClipboardListener() }
     }
 
     /**
@@ -1872,6 +1973,7 @@ class DeviceDiscovery(
         состояние = State.ОСТАНОВЛЕН
         поток?.interrupt()
         поток = null
+        mainHandler.post { unregisterClipboardListener() }
 
         // Соединения закрываются вместе с каналом: отдельного вызова на каждое
         // нет, а держать карту после остановки незачем — хэндлы уже мертвы, и

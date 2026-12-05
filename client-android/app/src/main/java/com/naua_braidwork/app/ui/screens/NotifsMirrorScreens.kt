@@ -51,6 +51,7 @@ fun NotifsScreen(
     onRow: (SubRow) -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onOpenListenerSettings: () -> Unit,
+    hasPermission: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     RowsSubScreen(
@@ -75,7 +76,7 @@ fun NotifsScreen(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    NeedsAttentionBubble()
+                    if (hasPermission) PermissionGrantedBubble() else NeedsAttentionBubble()
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

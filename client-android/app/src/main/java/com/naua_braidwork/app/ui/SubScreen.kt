@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -233,16 +234,52 @@ fun SubScreen(
                 onOpenSystemSettings = onOpenSystemSettings,
             )
 
-            Route.CLIPBOARD -> ClipboardScreen(
-                groups = Sample.clipboardGroups(
-                    discovery?.полученноеСодержимое().orEmpty()
-                ),
-                toggles = clipboardToggles,
-                onBack = onBack,
-                onRow = { onRow(it.id) },
-                onToggle = { id, value -> clipboardToggles = clipboardToggles.with(id, value) },
-                onВставить = { id -> discovery?.вставитьПолученное(id) },
-            )
+            Route.CLIPBOARD -> {
+                val context = LocalContext.current
+                val settingsStore = remember { SettingsStore.get(context) }
+                val syncedToggles = clipboardToggles
+                    .with("cb_on", settingsStore.clipboardAutoSync)
+                    .with("t_text", settingsStore.clipboardSendText)
+                    .with("t_link", settingsStore.clipboardSendLinks)
+                    .with("pw", settingsStore.clipboardSkipPasswords)
+                    .with("hide", settingsStore.clipboardHideHistory)
+                ClipboardScreen(
+                    groups = Sample.clipboardGroups(
+                        items = discovery?.полученноеСодержимое().orEmpty(),
+                        hideContent = settingsStore.clipboardHideHistory,
+                        historyLimit = settingsStore.clipboardHistoryLimit,
+                    ),
+                    toggles = syncedToggles,
+                    onBack = onBack,
+                    onRow = {
+                        if (it.id == "history") {
+                            val next = when (settingsStore.clipboardHistoryLimit) {
+                                20 -> 50
+                                50 -> 100
+                                100 -> 0
+                                else -> 20
+                            }
+                            settingsStore.setClipboardHistoryLimit(next)
+                            discovery?.trimClipboardHistory(next)
+                            val msg = if (next <= 0) "История буфера отключена" else "Лимит истории: $next записей"
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        } else {
+                            onRow(it.id)
+                        }
+                    },
+                    onToggle = { id, value ->
+                        clipboardToggles = clipboardToggles.with(id, value)
+                        when (id) {
+                            "cb_on" -> settingsStore.setClipboardAutoSync(value)
+                            "t_text" -> settingsStore.setClipboardSendText(value)
+                            "t_link" -> settingsStore.setClipboardSendLinks(value)
+                            "pw" -> settingsStore.setClipboardSkipPasswords(value)
+                            "hide" -> settingsStore.setClipboardHideHistory(value)
+                        }
+                    },
+                    onВставить = { id -> discovery?.вставитьПолученное(id) },
+                )
+            }
 
             Route.FILES -> {
                 val context = LocalContext.current
@@ -317,10 +354,16 @@ fun SubScreen(
             Route.NOTIFS -> {
                 val context = LocalContext.current
                 val settingsStore = remember { SettingsStore.get(context) }
-                val hasPermission = Settings.Secure.getString(
-                    context.contentResolver,
-                    "enabled_notification_listeners",
-                )?.contains(context.packageName) == true || NotificationRelayService.connected
+                fun checkListenerPermission(): Boolean =
+                    NotificationManagerCompat.getEnabledListenerPackages(context)
+                        .contains(context.packageName) || NotificationRelayService.connected
+                var hasPermission by remember { mutableStateOf(checkListenerPermission()) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        hasPermission = checkListenerPermission()
+                        delay(800L)
+                    }
+                }
                 val (title, sub) = Sample.notifStatus(hasPermission)
                 val syncedToggles = notifToggles
                     .with("send", settingsStore.notifsSendEnabled)
@@ -340,6 +383,7 @@ fun SubScreen(
                         }
                     },
                     onOpenListenerSettings = onOpenListenerSettings,
+                    hasPermission = hasPermission,
                 )
             }
 

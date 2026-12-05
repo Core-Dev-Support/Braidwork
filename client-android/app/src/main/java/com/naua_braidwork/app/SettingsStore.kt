@@ -42,6 +42,30 @@ class SettingsStore private constructor(context: Context) {
     var notifsRecvEnabled: Boolean by mutableStateOf(prefs.getBoolean(KEY_NOTIFS_RECV, true))
         private set
 
+    /** Автоматическая отправка буфера обмена при копировании. */
+    var clipboardAutoSync: Boolean by mutableStateOf(prefs.getBoolean(KEY_CB_AUTO, false))
+        private set
+
+    /** Передавать обычный текст из буфера обмена. */
+    var clipboardSendText: Boolean by mutableStateOf(prefs.getBoolean(KEY_CB_TEXT, true))
+        private set
+
+    /** Передавать ссылки из буфера обмена. */
+    var clipboardSendLinks: Boolean by mutableStateOf(prefs.getBoolean(KEY_CB_LINKS, true))
+        private set
+
+    /** Пропускать чувствительные данные (менеджеры паролей). */
+    var clipboardSkipPasswords: Boolean by mutableStateOf(prefs.getBoolean(KEY_CB_PW, true))
+        private set
+
+    /** Скрывать текст в истории буфера обмена. */
+    var clipboardHideHistory: Boolean by mutableStateOf(prefs.getBoolean(KEY_CB_HIDE, false))
+        private set
+
+    /** Лимит записей истории буфера обмена. */
+    var clipboardHistoryLimit: Int by mutableStateOf(prefs.getInt(KEY_CB_HISTORY_LIMIT, 20))
+        private set
+
     // Имя не `setTheme`: закрытый сеттер свойства `theme` компилируется в
     // метод с таким же именем, и Kotlin увидит в файле два одинаковых метода.
     fun chooseTheme(value: ThemeChoice) {
@@ -64,11 +88,47 @@ class SettingsStore private constructor(context: Context) {
         prefs.edit().putBoolean(KEY_NOTIFS_RECV, value).apply()
     }
 
+    fun setClipboardAutoSync(value: Boolean) {
+        clipboardAutoSync = value
+        prefs.edit().putBoolean(KEY_CB_AUTO, value).apply()
+    }
+
+    fun setClipboardSendText(value: Boolean) {
+        clipboardSendText = value
+        prefs.edit().putBoolean(KEY_CB_TEXT, value).apply()
+    }
+
+    fun setClipboardSendLinks(value: Boolean) {
+        clipboardSendLinks = value
+        prefs.edit().putBoolean(KEY_CB_LINKS, value).apply()
+    }
+
+    fun setClipboardSkipPasswords(value: Boolean) {
+        clipboardSkipPasswords = value
+        prefs.edit().putBoolean(KEY_CB_PW, value).apply()
+    }
+
+    fun setClipboardHideHistory(value: Boolean) {
+        clipboardHideHistory = value
+        prefs.edit().putBoolean(KEY_CB_HIDE, value).apply()
+    }
+
+    fun setClipboardHistoryLimit(value: Int) {
+        clipboardHistoryLimit = value
+        prefs.edit().putInt(KEY_CB_HISTORY_LIMIT, value).apply()
+    }
+
     companion object {
         private const val KEY_THEME = "theme"
         private const val KEY_WELCOME = "welcome_seen"
         private const val KEY_NOTIFS_SEND = "notifs_send"
         private const val KEY_NOTIFS_RECV = "notifs_recv"
+        private const val KEY_CB_AUTO = "cb_on"
+        private const val KEY_CB_TEXT = "cb_t_text"
+        private const val KEY_CB_LINKS = "cb_t_link"
+        private const val KEY_CB_PW = "cb_pw"
+        private const val KEY_CB_HIDE = "cb_hide"
+        private const val KEY_CB_HISTORY_LIMIT = "cb_history_limit"
 
         @Volatile
         private var instance: SettingsStore? = null
