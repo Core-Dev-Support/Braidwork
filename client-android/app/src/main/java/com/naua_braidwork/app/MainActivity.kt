@@ -120,6 +120,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            window.decorView.post {
+                LinkService.поиск?.syncClipboardFromSystem(force = false)
+            }
+        }
+    }
+
     private fun startLinkService() {
         val intent = Intent(this, LinkService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

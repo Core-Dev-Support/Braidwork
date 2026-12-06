@@ -417,7 +417,7 @@ object Sample {
             rows = listOf(
                 SubRow(
                     "cb_on", "Сквозной буфер обмена",
-                    "Копируешь здесь, вставляешь везде",
+                    "Автоотправка при фокусе · из фона через кнопку в шторке",
                     RowEnd.Toggle(false, enabled = true),
                 ),
                 SubRow(

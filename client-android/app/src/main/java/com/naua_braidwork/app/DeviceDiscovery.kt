@@ -983,6 +983,7 @@ class DeviceDiscovery(
             }
             try {
                 lastReceivedClipHash = текст.hashCode()
+                lastSyncedClipHash = текст.hashCode()
                 lastReceivedClipAtMs = System.currentTimeMillis()
                 менеджер.setPrimaryClip(ClipData.newPlainText("Braidwork", текст))
                 записать("буфер обмена перезаписан текстом от $кто (сопряжено)")
@@ -1201,6 +1202,8 @@ class DeviceDiscovery(
     private val notifsCountCounter = AtomicInteger(0)
     @Volatile
     private var lastReceivedClipHash: Int = 0
+    @Volatile
+    private var lastSyncedClipHash: Int = 0
     @Volatile
     private var lastReceivedClipAtMs: Long = 0L
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -1473,6 +1476,7 @@ class DeviceDiscovery(
             ?: return "буфер обмена недоступен"
         return try {
             lastReceivedClipHash = предмет.текст.hashCode()
+            lastSyncedClipHash = предмет.текст.hashCode()
             lastReceivedClipAtMs = System.currentTimeMillis()
             менеджер.setPrimaryClip(ClipData.newPlainText("Braidwork", предмет.текст))
             записать("вставлено из истории: ${предмет.текст.кратко()}")
@@ -1495,43 +1499,64 @@ class DeviceDiscovery(
         }
     }
 
-    private fun registerClipboardListener() {
-        if (clipListener != null) return
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val listener = ClipboardManager.OnPrimaryClipChangedListener {
-            val settings = SettingsStore.get(context)
-            if (!settings.clipboardAutoSync || !запущен.get()) return@OnPrimaryClipChangedListener
-            val clip = try {
-                cm.primaryClip
-            } catch (_: Exception) {
-                null
-            } ?: return@OnPrimaryClipChangedListener
-            if (clip.itemCount <= 0) return@OnPrimaryClipChangedListener
+    /**
+     * Читает системный буфер обмена и отправляет его подключённым доверенным устройствам.
+     *
+     * На Android 10+ чтение буфера разрешено только процессу с фокусом окна
+     * (или IME). Метод вызывается как из слушателя изменений, так и при
+     * получении фокуса `MainActivity` / `ClipboardSyncActivity`.
+     */
+    fun syncClipboardFromSystem(force: Boolean = false): String? {
+        if (!запущен.get()) return if (force) "Канал связи не запущен" else null
+        val settings = SettingsStore.get(context)
+        if (!force && !settings.clipboardAutoSync) return null
 
-            if (settings.clipboardSkipPasswords) {
-                val extras = clip.description?.extras
-                val isSensitive = extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
-                if (isSensitive) return@OnPrimaryClipChangedListener
-            }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return if (force) "Буфер обмена пуст или недоступен" else null
+        val clip = try {
+            cm.primaryClip
+        } catch (_: Exception) {
+            null
+        }
+        if (clip == null || clip.itemCount <= 0) {
+            return if (force) "Буфер обмена пуст или недоступен" else null
+        }
 
-            val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
-            if (text.isEmpty()) return@OnPrimaryClipChangedListener
-            if (text.hashCode() == lastReceivedClipHash &&
-                (System.currentTimeMillis() - lastReceivedClipAtMs) < 3_000L
-            ) {
-                return@OnPrimaryClipChangedListener
+        if (!force && settings.clipboardSkipPasswords) {
+            val extras = clip.description?.extras
+            val isSensitive = extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+            if (isSensitive) return null
+        }
+
+        val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return if (force) "В буфере нет текста" else null
+
+        if (!force) {
+            val hash = text.hashCode()
+            if (hash == lastSyncedClipHash) return null
+            if (hash == lastReceivedClipHash && (System.currentTimeMillis() - lastReceivedClipAtMs) < 3_000L) {
+                return null
             }
 
             val isLink = text.startsWith("http://", ignoreCase = true) ||
                 text.startsWith("https://", ignoreCase = true) ||
                 text.startsWith("www.", ignoreCase = true)
             if ((isLink && !settings.clipboardSendLinks) || (!isLink && !settings.clipboardSendText)) {
-                return@OnPrimaryClipChangedListener
+                return null
             }
+        }
 
-            broadcastClipboardText(text)
+        broadcastClipboardText(text, forceFeedback = force)
+        return null
+    }
+
+    private fun registerClipboardListener() {
+        if (clipListener != null) return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            syncClipboardFromSystem(force = false)
         }
         clipListener = listener
         cm.addPrimaryClipChangedListener(listener)
@@ -1544,31 +1569,51 @@ class DeviceDiscovery(
         cm.removePrimaryClipChangedListener(listener)
     }
 
-    private fun broadcastClipboardText(text: String) {
-        val h = хэндл.get()
-        if (h == 0L || !запущен.get()) return
-        val frame = try {
-            BraidworkCore.clipboardFrame(text, "text/plain")
-        } catch (_: Exception) {
-            return
-        }
-        val trust = TrustStore.get(context)
-        var sentAny = false
-        for ((conn, peerId) in подтвержденныеКоннекты) {
-            if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
-            val fp = findDeviceForPeer(peerId)?.fingerprint.orEmpty()
-            if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
-            try {
-                BraidworkCore.transportSend(h, conn, frame)
-                sentAny = true
-            } catch (_: Exception) {
+    private fun broadcastClipboardText(text: String, forceFeedback: Boolean = false) {
+        Thread({
+            val h = хэндл.get()
+            if (h == 0L || !запущен.get()) {
+                if (forceFeedback) {
+                    mainHandler.post {
+                        Toast.makeText(context, "Канал связи не запущен", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return@Thread
             }
-        }
-        if (sentAny) {
-            sentClipboardCount.incrementAndGet()
-            saveStats()
-            записать("буфер отправлен автоматически (${text.length} символов)")
-        }
+            val frame = try {
+                BraidworkCore.clipboardFrame(text, "text/plain")
+            } catch (_: Exception) {
+                return@Thread
+            }
+            val trust = TrustStore.get(context)
+            var sentCount = 0
+            for ((conn, peerId) in подтвержденныеКоннекты) {
+                if (BraidworkCore.transportConnState(h, conn) != BraidworkCore.ConnState.READY) continue
+                val fp = findDeviceForPeer(peerId)?.fingerprint.orEmpty()
+                if (trust.состояние(peerId, fp) == TrustStore.Доверие.ОТПЕЧАТОК_ИЗМЕНИЛСЯ) continue
+                try {
+                    BraidworkCore.transportSend(h, conn, frame)
+                    sentCount++
+                } catch (_: Exception) {
+                }
+            }
+            if (sentCount > 0) {
+                lastSyncedClipHash = text.hashCode()
+                sentClipboardCount.incrementAndGet()
+                saveStats()
+                записать("буфер отправлен автоматически ($sentCount устр., ${text.length} симв.)")
+                mainHandler.post {
+                    Toast.makeText(context, "Буфер отправлен (${text.length} симв.)", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                записать("буфер не отправлен: нет подключённых устройств")
+                if (forceFeedback) {
+                    mainHandler.post {
+                        Toast.makeText(context, "Нет подключённых устройств", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }, "braidwork-clip-send").start()
     }
 
     /**

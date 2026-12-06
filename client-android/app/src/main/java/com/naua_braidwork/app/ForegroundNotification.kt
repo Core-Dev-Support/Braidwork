@@ -3,7 +3,9 @@ package com.naua_braidwork.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 
@@ -16,9 +18,10 @@ import androidx.core.app.NotificationCompat
  * ядро перестаёт получать уведомления и отвечать на heartbeat. Пользователь увидит
  * уведомление и поймёт, что приложение работает.
  *
- * Вторая — на Android 10 и выше чтение буфера обмена работает только у процесса
- * в фокусе либо у foreground-сервиса. Без него синхронизация буфера с телефона
- * молча не работает.
+ * Вторая — на Android 10 и выше ОС запрещает читать буфер обмена в фоне даже
+ * foreground-сервису (чтение разрешено только процессу с фокусом окна). Кнопка
+ * «Отправить буфер» в этом уведомлении открывает прозрачную `ClipboardSyncActivity`,
+ * мгновенно получает фокус, отправляет буфер и закрывается.
  *
  * Уведомление нельзя скрывать: это требование операционной системы, и обойти его
  * без accessibility-обхода, который запрещён политикой Play, нельзя.
@@ -48,8 +51,28 @@ object ForegroundNotification {
         manager.createNotificationChannel(channel)
     }
 
-    fun build(context: Context, deviceCount: Int, channelName: String?): Notification =
-        NotificationCompat.Builder(context, CHANNEL_ID)
+    fun build(context: Context, deviceCount: Int, channelName: String?): Notification {
+        val mainIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val mainPendingIntent = PendingIntent.getActivity(
+            context,
+            1000,
+            mainIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val sendClipIntent = Intent(context, ClipboardSyncActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val sendClipPendingIntent = PendingIntent.getActivity(
+            context,
+            1001,
+            sendClipIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle("Braidwork")
             .setContentText(
@@ -59,10 +82,17 @@ object ForegroundNotification {
                     else -> "Ожидание устройств"
                 },
             )
+            .setContentIntent(mainPendingIntent)
+            .addAction(
+                android.R.drawable.ic_menu_send,
+                "Отправить буфер",
+                sendClipPendingIntent,
+            )
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+    }
 }
