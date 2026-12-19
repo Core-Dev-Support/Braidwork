@@ -1134,7 +1134,7 @@ fn render_sub(
                         if i > 0 {
                             row_divider(ui, pal, 68.0);
                         }
-                        let sub_txt = format!("{} · {} · {}", n.body, n.from, n.time);
+                        let sub_txt = format!("{} · {} · {} · {}", n.body, n.from, n.app, n.time);
                         static_row(
                             ui,
                             Some((Icon::Bell, Tone::Purple)),
