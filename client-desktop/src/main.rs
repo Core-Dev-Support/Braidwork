@@ -146,26 +146,63 @@ fn make_options(renderer: eframe::Renderer) -> eframe::NativeOptions {
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(icon);
     }
+    #[cfg(target_os = "windows")]
+    let wgpu_options = eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+            eframe::egui_wgpu::WgpuSetupCreateNew {
+                instance_descriptor: eframe::wgpu::InstanceDescriptor {
+                    backends: eframe::wgpu::Backends::DX12,
+                    ..Default::default()
+                },
+                power_preference: eframe::wgpu::PowerPreference::LowPower,
+                ..Default::default()
+            },
+        ),
+        ..Default::default()
+    };
+    #[cfg(not(target_os = "windows"))]
+    let wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+
     eframe::NativeOptions {
         renderer,
         centered: true,
         viewport,
+        wgpu_options,
         ..Default::default()
     }
 }
 
-fn main() -> eframe::Result<()> {
+fn report_startup_error(err: &eframe::Error) {
+    let msg = format!("Не удалось запустить Braidwork:\n{err}");
+    let log_path = backend::data_dir().join("crash.log");
+    if let Some(parent) = log_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&log_path, &msg);
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Braidwork")
+        .set_description(&msg)
+        .show();
+}
+
+fn main() {
     let res = eframe::run_native(
         "Braidwork",
         make_options(eframe::Renderer::Wgpu),
         Box::new(|cc| Ok(Box::new(BraidworkApp::new(cc, DesktopBackend::start())))),
     );
-    if res.is_err() {
-        return eframe::run_native(
+    #[cfg(not(target_os = "windows"))]
+    let res = if res.is_err() {
+        eframe::run_native(
             "Braidwork",
             make_options(eframe::Renderer::Glow),
             Box::new(|cc| Ok(Box::new(BraidworkApp::new(cc, DesktopBackend::start())))),
-        );
+        )
+    } else {
+        res
+    };
+    if let Err(err) = res {
+        report_startup_error(&err);
     }
-    res
 }
