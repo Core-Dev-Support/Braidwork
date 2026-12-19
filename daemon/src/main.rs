@@ -1,6 +1,7 @@
 mod config;
 mod engine;
 mod ipc;
+mod os_bridge;
 
 use crate::engine::DaemonEngine;
 use std::sync::mpsc;
@@ -8,7 +9,7 @@ use std::sync::mpsc;
 fn print_usage() {
     eprintln!(
         "Usage:
-  braidworkd run [--name <NAME>] [--lan-port <PORT>] [--ipc-port <PORT>]
+  braidworkd run [--name <NAME>] [--lan-port <PORT>] [--ipc-port <PORT>] [--no-clipboard] [--no-notifications]
   braidworkd status [--ipc-port <PORT>]
   braidworkd devices [--ipc-port <PORT>]
   braidworkd connect <IP> [PORT] [--ipc-port <PORT>]
@@ -27,6 +28,8 @@ fn main() {
     let mut ipc_port = config::DEFAULT_IPC_PORT;
     let mut lan_port = config::DEFAULT_LAN_PORT;
     let mut name = config::default_device_name();
+    let mut no_clipboard = false;
+    let mut no_notifications = false;
     let mut positional = Vec::new();
 
     let mut i = 0;
@@ -45,6 +48,12 @@ fn main() {
                 if let Some(n) = args.get(i) {
                     name = n.clone();
                 }
+            }
+            "--no-clipboard" => {
+                no_clipboard = true;
+            }
+            "--no-notifications" => {
+                no_notifications = true;
             }
             "--help" | "-h" => {
                 print_usage();
@@ -68,7 +77,7 @@ fn main() {
                 std::process::exit(1);
             }
             println!("[braidworkd] IPC listening on 127.0.0.1:{ipc_port}");
-            match DaemonEngine::start(name, lan_port) {
+            match DaemonEngine::start(name, lan_port, !no_clipboard, !no_notifications) {
                 Ok(mut eng) => eng.run(rx),
                 Err(e) => {
                     eprintln!("[braidworkd] failed to start engine: {e}");

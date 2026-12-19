@@ -1,5 +1,6 @@
 use crate::config;
 use crate::ipc::{IpcCommand, IpcRequest};
+use crate::os_bridge::OsBridge;
 use braidwork_core::pb::{
     ClipboardContent, FileBlock, FileOffer, FileRequest, Hello, NotificationDismiss,
     NotificationPost,
@@ -13,8 +14,8 @@ use braidwork_core::{
     fl_clipboard_build, fl_heartbeat_build, fl_transport_conn_state, fl_transport_connect,
     fl_transport_free, fl_transport_lan_start, fl_transport_outbox_len, fl_transport_poll,
     fl_transport_port, fl_transport_send, fl_transport_stop, DeviceKeys, FlHandle, FlTransEvent,
-    DEVICE_KEYS_BLOB_LEN, FL_CONN_READY, FL_EV_CLOSED, FL_EV_CONNECTED, FL_EV_DISCOVERED,
-    FL_EV_FRAME, FL_EV_INCOMING, FL_EV_NOTICE,
+    CLIPBOARD_MAX, DEVICE_KEYS_BLOB_LEN, FL_CONN_READY, FL_EV_CLOSED, FL_EV_CONNECTED,
+    FL_EV_DISCOVERED, FL_EV_FRAME, FL_EV_INCOMING, FL_EV_NOTICE,
 };
 use prost::Message;
 use std::collections::{HashMap, HashSet};
@@ -34,6 +35,7 @@ const KIND_NOTIFICATION_DISMISS: u32 = 49;
 const OUTBOX_HIGH_WATER: usize = 512 * 1024;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const PEER_STALE_TIMEOUT: Duration = Duration::from_secs(35);
+const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
 struct PeerEntry {
@@ -77,10 +79,17 @@ pub struct DaemonEngine {
     completed_incoming: HashSet<String>,
     outgoing: HashMap<String, OutgoingTransfer>,
     last_heartbeat: Instant,
+    os_bridge: OsBridge,
+    last_clipboard_poll: Instant,
 }
 
 impl DaemonEngine {
-    pub fn start(name: String, requested_port: u16) -> Result<Self, String> {
+    pub fn start(
+        name: String,
+        requested_port: u16,
+        clipboard_sync: bool,
+        desktop_notifications: bool,
+    ) -> Result<Self, String> {
         let keys = load_or_create_keys(&config::keys_path())?;
         let device_id_hex = to_hex(keys.device_id().as_bytes());
         let keys_blob = keys.export();
@@ -133,6 +142,8 @@ impl DaemonEngine {
             completed_incoming: HashSet::new(),
             outgoing: HashMap::new(),
             last_heartbeat: Instant::now(),
+            os_bridge: OsBridge::new(clipboard_sync, desktop_notifications),
+            last_clipboard_poll: Instant::now(),
         })
     }
 
@@ -146,6 +157,7 @@ impl DaemonEngine {
             self.poll_transport();
             self.pump_outgoing();
             self.tick_maintenance();
+            self.poll_local_clipboard();
 
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -197,23 +209,11 @@ impl DaemonEngine {
                 let Some((peer_id, conn)) = self.resolve_ready_target(&target) else {
                     return format!("ERR no ready connection for '{target}'");
                 };
-                let mut buf = vec![0u8; 64 * 1024];
-                let mut len = 0usize;
-                let mime = b"text/plain";
-                let st = unsafe {
-                    fl_clipboard_build(
-                        text.as_ptr(),
-                        text.len(),
-                        mime.as_ptr(),
-                        mime.len(),
-                        buf.as_mut_ptr(),
-                        &mut len,
-                    )
+                let frame = match build_clipboard_frame(&text) {
+                    Ok(f) => f,
+                    Err(e) => return format!("ERR {e}"),
                 };
-                if st != 0 {
-                    return format!("ERR fl_clipboard_build failed: {st}");
-                }
-                match self.send_raw(conn, &buf[..len]) {
+                match self.send_raw(conn, &frame) {
                     Ok(()) => format!("OK sent {} bytes to {peer_id} (conn={conn})", text.len()),
                     Err(e) => format!("ERR {e}"),
                 }
@@ -443,6 +443,7 @@ impl DaemonEngine {
                 if let Ok(clip) = ClipboardContent::decode(payload) {
                     let text = String::from_utf8_lossy(&clip.content);
                     println!("[braidworkd] <- Clipboard from {}: {}", peer_id, text);
+                    self.os_bridge.apply_remote_clipboard(&text);
                 }
             }
             KIND_FILE_OFFER => {
@@ -507,6 +508,11 @@ impl DaemonEngine {
                 let Some(entry) = self.incoming.get_mut(&tid_hex) else {
                     return;
                 };
+                let peer_name = self
+                    .peers
+                    .get(&peer_id)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| peer_id.clone());
                 match entry.receiver.write_block(&block) {
                     Ok(BlockWriteResult::Complete) => {
                         let tid = entry.receiver.transfer_id().to_vec();
@@ -517,6 +523,10 @@ impl DaemonEngine {
                                     "[braidworkd] <- File '{}' verified (BLAKE3) -> {}",
                                     fname,
                                     final_path.display()
+                                );
+                                self.os_bridge.show_notification(
+                                    &format!("Файл получен · {peer_name}"),
+                                    &fname,
                                 );
                                 self.completed_incoming.insert(tid_hex.clone());
                                 self.incoming.remove(&tid_hex);
@@ -562,10 +572,21 @@ impl DaemonEngine {
             }
             KIND_NOTIFICATION_POST => {
                 if let Ok(notif) = NotificationPost::decode(payload) {
+                    let peer_name = self
+                        .peers
+                        .get(&peer_id)
+                        .map(|p| p.name.as_str())
+                        .unwrap_or(&peer_id);
+                    let summary = if notif.title.is_empty() {
+                        format!("{} · {}", notif.package_name, peer_name)
+                    } else {
+                        format!("{} · {}", notif.title, peer_name)
+                    };
                     println!(
                         "[braidworkd] <- Notification from {} ({}): {} — {}",
                         peer_id, notif.package_name, notif.title, notif.body
                     );
+                    self.os_bridge.show_notification(&summary, &notif.body);
                 }
             }
             KIND_NOTIFICATION_DISMISS => {
@@ -659,6 +680,35 @@ impl DaemonEngine {
         }
     }
 
+    fn poll_local_clipboard(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.last_clipboard_poll) < CLIPBOARD_POLL_INTERVAL {
+            return;
+        }
+        self.last_clipboard_poll = now;
+
+        let Some(text) = self.os_bridge.poll_local_clipboard(CLIPBOARD_MAX) else {
+            return;
+        };
+        let Ok(frame) = build_clipboard_frame(&text) else {
+            return;
+        };
+        let conns: Vec<u64> = self.conn_to_peer.keys().copied().collect();
+        let mut sent = 0usize;
+        for conn in conns {
+            if self.is_conn_ready(conn) && self.send_raw(conn, &frame).is_ok() {
+                sent += 1;
+            }
+        }
+        if sent > 0 {
+            println!(
+                "[braidworkd] -> Clipboard ({} bytes) broadcast to {} peer(s)",
+                text.len(),
+                sent
+            );
+        }
+    }
+
     fn send_heartbeat(&self, conn: u64) {
         let mut buf = [0u8; 128];
         let mut len = 0usize;
@@ -679,6 +729,27 @@ impl Drop for DaemonEngine {
         fl_transport_stop(self.handle);
         fl_transport_free(self.handle);
     }
+}
+
+fn build_clipboard_frame(text: &str) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; CLIPBOARD_MAX + 512];
+    let mut len = 0usize;
+    let mime = b"text/plain";
+    let st = unsafe {
+        fl_clipboard_build(
+            text.as_ptr(),
+            text.len(),
+            mime.as_ptr(),
+            mime.len(),
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if st != 0 {
+        return Err(format!("fl_clipboard_build failed: {st}"));
+    }
+    buf.truncate(len);
+    Ok(buf)
 }
 
 fn is_conn_ready_handle(handle: FlHandle, conn: u64) -> bool {

@@ -9,5 +9,7 @@ name = "braidworkd"
 path = "src/main.rs"
 
 [dependencies]
+arboard = "3.4"
 braidwork-core = { path = "../core" }
+notify-rust = "4.11"
 prost = "0.13"
