@@ -33,16 +33,10 @@ pub fn icon_tile(ui: &mut Ui, icon: Icon, tone: Tone, size: f32, radius: u8, pal
     icon_tile_custom(ui, icon, bg, fg, size, radius);
 }
 
-pub fn icon_tile_custom(
-    ui: &mut Ui,
-    icon: Icon,
-    bg: Color32,
-    fg: Color32,
-    size: f32,
-    radius: u8,
-) {
+pub fn icon_tile_custom(ui: &mut Ui, icon: Icon, bg: Color32, fg: Color32, size: f32, radius: u8) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(radius), bg);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius), bg);
     let pad = size * 0.25;
     draw_icon(ui.painter(), rect.shrink(pad), icon, fg);
 }
@@ -156,10 +150,8 @@ fn pill_button(
     let total_w = icon_w + galley.size().x;
     let start_x = rect.center().x - total_w * 0.5;
     if let Some(ic) = icon {
-        let ir = Rect::from_center_size(
-            Pos2::new(start_x + 9.0, rect.center().y),
-            Vec2::splat(18.0),
-        );
+        let ir =
+            Rect::from_center_size(Pos2::new(start_x + 9.0, rect.center().y), Vec2::splat(18.0));
         draw_icon(ui.painter(), ir, ic, fg);
     }
     ui.painter().text(
@@ -221,8 +213,7 @@ pub fn activity_rings(
             let last = pts[pts.len() - 1];
             ui.painter()
                 .add(Shape::line(pts, PathStroke::new(stroke_w, colors[i])));
-            ui.painter()
-                .circle_filled(first, stroke_w * 0.5, colors[i]);
+            ui.painter().circle_filled(first, stroke_w * 0.5, colors[i]);
             ui.painter().circle_filled(last, stroke_w * 0.5, colors[i]);
         }
     }

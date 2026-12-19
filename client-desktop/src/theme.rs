@@ -200,6 +200,12 @@ pub fn install_fonts(ctx: &egui::Context) {
             .push(reg.clone());
     }
 
+    let prop = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+
     let bold_family = fonts
         .families
         .entry(FontFamily::Name(FONT_BOLD.into()))
@@ -210,11 +216,9 @@ pub fn install_fonts(ctx: &egui::Context) {
     if let Some(r) = regular_name {
         bold_family.push(r);
     }
-    if let Some(prop) = fonts.families.get(&FontFamily::Proportional).cloned() {
-        for f in prop {
-            if !bold_family.contains(&f) {
-                bold_family.push(f);
-            }
+    for f in prop {
+        if !bold_family.contains(&f) {
+            bold_family.push(f);
         }
     }
 
@@ -244,16 +248,16 @@ pub fn apply_visuals(ctx: &egui::Context, pal: Palette) {
     visuals.extreme_bg_color = pal.surface_high;
     visuals.window_corner_radius = CornerRadius::same(24);
     visuals.widgets.noninteractive.bg_fill = pal.surface;
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, pal.ink);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.ink);
     visuals.widgets.inactive.bg_fill = pal.surface_high;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, pal.ink);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, pal.ink);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(16);
     visuals.widgets.hovered.bg_fill = pal.surface_high;
     visuals.widgets.hovered.corner_radius = CornerRadius::same(16);
     visuals.widgets.active.bg_fill = pal.accent_bg;
     visuals.widgets.active.corner_radius = CornerRadius::same(16);
     visuals.selection.bg_fill = pal.accent_bg;
-    visuals.selection.stroke = Stroke::new(1.0, pal.accent_active);
+    visuals.selection.stroke = Stroke::new(1.0_f32, pal.accent_active);
 
     ctx.style_mut(|style| {
         style.visuals = visuals;

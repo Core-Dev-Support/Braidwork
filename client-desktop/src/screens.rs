@@ -121,7 +121,8 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
             );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if icon_button(ui, Icon::Plus, pal.ink, "Подключить устройство").clicked() {
+            if icon_button(ui, Icon::Plus, pal.ink, "Подключить устройство").clicked()
+            {
                 state.sub = Some(SubScreen::Pair);
             }
             if icon_button(ui, Icon::Bell, pal.ink, "Уведомления").clicked() {
@@ -193,8 +194,7 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
                     pal.surface_high
                 };
                 let fg = if active { pal.accent } else { pal.ink_2 };
-                let (rect, resp) =
-                    ui.allocate_exact_size(Vec2::new(mode_w, 64.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(mode_w, 64.0), Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
@@ -229,7 +229,14 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
         let half_w = (ui.available_width() - 10.0) * 0.5;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            if channel_pill(ui, half_w, Icon::Bluetooth, "BLE-прогрев", state.ble_on, pal) {
+            if channel_pill(
+                ui,
+                half_w,
+                Icon::Bluetooth,
+                "BLE-прогрев",
+                state.ble_on,
+                pal,
+            ) {
                 state.ble_on = !state.ble_on;
             }
             if channel_pill(
@@ -319,14 +326,7 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
     }
 }
 
-fn channel_pill(
-    ui: &mut Ui,
-    width: f32,
-    icon: Icon,
-    label: &str,
-    on: bool,
-    pal: Palette,
-) -> bool {
+fn channel_pill(ui: &mut Ui, width: f32, icon: Icon, label: &str, on: bool, pal: Palette) -> bool {
     let bg = if on { pal.accent_bg } else { pal.surface_high };
     let fg = if on { pal.accent } else { pal.ink };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
@@ -336,7 +336,10 @@ fn channel_pill(
     ui.painter().rect_filled(rect, CornerRadius::same(16), bg);
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(16.0)),
+        Rect::from_center_size(
+            Pos2::new(rect.left() + 20.0, rect.center().y),
+            Vec2::splat(16.0),
+        ),
         icon,
         fg,
     );
@@ -489,7 +492,12 @@ fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool 
     };
     let tile = Rect::from_min_size(rect.min + Vec2::new(14.0, 14.0), Vec2::splat(38.0));
     ui.painter().rect_filled(tile, CornerRadius::same(12), tbg);
-    draw_icon(ui.painter(), tile.shrink(9.0), peer_icon(&p.device_kind), tfg);
+    draw_icon(
+        ui.painter(),
+        tile.shrink(9.0),
+        peer_icon(&p.device_kind),
+        tfg,
+    );
 
     let dot_col = if p.connected { pal.online } else { pal.warn };
     ui.painter().circle_filled(
@@ -510,7 +518,11 @@ fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool 
     } else {
         &p.platform
     };
-    let st = if p.connected { "На связи" } else { "Рядом" };
+    let st = if p.connected {
+        "На связи"
+    } else {
+        "Рядом"
+    };
     ui.painter().text(
         Pos2::new(rect.left() + 14.0, rect.bottom() - 18.0),
         Align2::LEFT_CENTER,
@@ -529,7 +541,8 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
                 .color(Color32::WHITE),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if icon_button(ui, Icon::Plus, Color32::WHITE, "Подключить устройство").clicked() {
+            if icon_button(ui, Icon::Plus, Color32::WHITE, "Подключить устройство").clicked()
+            {
                 state.sub = Some(SubScreen::Pair);
             }
         });
@@ -572,7 +585,11 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
         ] {
             let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
             ui.painter().circle_filled(dr.center(), 4.0, col);
-            ui.label(egui::RichText::new(text).font(regular_font(12.5)).color(muted));
+            ui.label(
+                egui::RichText::new(text)
+                    .font(regular_font(12.5))
+                    .color(muted),
+            );
             ui.add_space(8.0);
         }
     });
@@ -656,7 +673,8 @@ fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pale
             );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if icon_button(ui, Icon::Plus, pal.ink, "Добавить устройство").clicked() {
+            if icon_button(ui, Icon::Plus, pal.ink, "Добавить устройство").clicked()
+            {
                 state.sub = Some(SubScreen::Pair);
             }
         });
@@ -707,7 +725,8 @@ fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pale
     });
 
     ui.add_space(16.0);
-    if primary_button(ui, "Подключить устройство", Some(Icon::Plus), pal).clicked() {
+    if primary_button(ui, "Подключить устройство", Some(Icon::Plus), pal).clicked()
+    {
         state.sub = Some(SubScreen::Pair);
     }
 }
@@ -751,7 +770,11 @@ fn render_settings(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pa
             Some((Icon::Clipboard, Tone::Orange)),
             "Буфер обмена",
             "",
-            if snap.clipboard_sync { "Вкл." } else { "Выкл." },
+            if snap.clipboard_sync {
+                "Вкл."
+            } else {
+                "Выкл."
+            },
             pal,
         ) {
             state.sub = Some(SubScreen::Clipboard);
@@ -876,7 +899,8 @@ fn render_sub(
                     state.show_toast("Подключение...");
                 }
             } else {
-                if primary_button(ui, "Отправить файл", Some(Icon::Upload), pal).clicked() {
+                if primary_button(ui, "Отправить файл", Some(Icon::Upload), pal).clicked()
+                {
                     spawn_file_picker(tx.clone(), p.id.clone());
                     state.show_toast("Выберите файл...");
                 }
@@ -893,7 +917,11 @@ fn render_sub(
                 row_divider(ui, pal, 16.0);
                 static_row(ui, None, "Адрес", "", &format!("{}:{}", p.ip, p.port), pal);
                 row_divider(ui, pal, 16.0);
-                let plat = if p.platform.is_empty() { "—" } else { &p.platform };
+                let plat = if p.platform.is_empty() {
+                    "—"
+                } else {
+                    &p.platform
+                };
                 static_row(ui, None, "Платформа", "", plat, pal);
                 row_divider(ui, pal, 16.0);
                 static_row(
@@ -981,14 +1009,21 @@ fn render_sub(
             });
         }
         SubScreen::Files => {
-            sub_header(ui, state, "Файлы", "Прямая передача с BLAKE3 и докачкой", pal);
+            sub_header(
+                ui,
+                state,
+                "Файлы",
+                "Прямая передача с BLAKE3 и докачкой",
+                pal,
+            );
             if primary_button(ui, "Выбрать и отправить файл", Some(Icon::Upload), pal).clicked()
             {
                 spawn_file_picker(tx.clone(), "all".to_string());
                 state.show_toast("Выберите файл...");
             }
             ui.add_space(8.0);
-            if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked() {
+            if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked()
+            {
                 open_folder(downloads_dir);
             }
             section_title(ui, "Передачи", pal.ink_2);
@@ -1161,7 +1196,10 @@ fn render_sub(
                     let ip = state.pair_ip.trim().to_string();
                     let port: u16 = state.pair_port.trim().parse().unwrap_or(42424);
                     if !ip.is_empty() {
-                        let _ = tx.send(UiCommand::Connect { ip: ip.clone(), port });
+                        let _ = tx.send(UiCommand::Connect {
+                            ip: ip.clone(),
+                            port,
+                        });
                         state.show_toast(format!("Подключение к {ip}:{port}..."));
                         state.sub = None;
                         state.tab = Tab::Devices;
@@ -1187,7 +1225,13 @@ fn render_sub(
             });
         }
         SubScreen::Security => {
-            sub_header(ui, state, "Безопасность и ключи", "Локальная криптография", pal);
+            sub_header(
+                ui,
+                state,
+                "Безопасность и ключи",
+                "Локальная криптография",
+                pal,
+            );
             bw_card(ui, 24, pal.surface, 0, 4, |ui| {
                 static_row(ui, None, "Идентификатор", "", &snap.device_id, pal);
                 row_divider(ui, pal, 16.0);
@@ -1231,7 +1275,13 @@ fn render_sub(
             });
         }
         SubScreen::Core => {
-            sub_header(ui, state, "Ядро и диагностика", "Rust-ядро braidwork-core", pal);
+            sub_header(
+                ui,
+                state,
+                "Ядро и диагностика",
+                "Rust-ядро braidwork-core",
+                pal,
+            );
             bw_card(ui, 24, pal.surface, 0, 4, |ui| {
                 static_row(ui, None, "Версия", "", &snap.core_version, pal);
                 row_divider(ui, pal, 16.0);
@@ -1242,7 +1292,8 @@ fn render_sub(
                 static_row(ui, None, "Зависимости GUI", "", "Нет (чистый Rust)", pal);
             });
             ui.add_space(12.0);
-            if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked() {
+            if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked()
+            {
                 open_folder(downloads_dir);
             }
         }

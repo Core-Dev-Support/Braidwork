@@ -50,7 +50,11 @@ impl eframe::App for BraidworkApp {
         let is_devices = self.ui_state.sub.is_none() && self.ui_state.tab == Tab::Devices;
 
         let panel_frame = Frame::new()
-            .fill(if is_share { Color32::BLACK } else { pal.bg_bottom })
+            .fill(if is_share {
+                Color32::BLACK
+            } else {
+                pal.bg_bottom
+            })
             .inner_margin(Margin::ZERO);
 
         egui::CentralPanel::default()
