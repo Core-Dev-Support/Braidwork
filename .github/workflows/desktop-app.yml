@@ -50,13 +50,15 @@ jobs:
 
       - name: Подготовка Braidwork.exe
         shell: pwsh
-        run: Copy-Item target/release/braidwork.exe target/release/Braidwork.exe -Force
+        run: |
+          New-Item -ItemType Directory -Force -Path target/dist | Out-Null
+          Copy-Item target/release/braidwork.exe target/dist/Braidwork.exe -Force
 
       - name: Загрузка артефакта Windows
         uses: actions/upload-artifact@v4
         with:
           name: Braidwork-Windows-x64
-          path: client-desktop/src-tauri/target/release/Braidwork.exe
+          path: client-desktop/src-tauri/target/dist/Braidwork.exe
 
   linux:
     name: Linux x64 (braidwork)
