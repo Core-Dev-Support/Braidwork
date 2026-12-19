@@ -170,14 +170,16 @@ impl DesktopBackend {
 
         std::thread::Builder::new()
             .name("bw-desktop-core".to_string())
-            .spawn(move || match Engine::start(name, dl_bg, snapshot_bg.clone()) {
-                Ok(mut eng) => eng.run(rx),
-                Err(e) => {
-                    if let Ok(mut s) = snapshot_bg.lock() {
-                        s.problem = e;
+            .spawn(
+                move || match Engine::start(name, dl_bg, snapshot_bg.clone()) {
+                    Ok(mut eng) => eng.run(rx),
+                    Err(e) => {
+                        if let Ok(mut s) = snapshot_bg.lock() {
+                            s.problem = e;
+                        }
                     }
-                }
-            })
+                },
+            )
             .ok();
 
         Self {
@@ -458,7 +460,11 @@ impl Engine {
         self.send_raw(conn, &offer_frame)?;
 
         let peer_name = self.peer_name(&peer_id);
-        self.push_activity("file", "Отправка файла", format!("{file_name} → {peer_name}"));
+        self.push_activity(
+            "file",
+            "Отправка файла",
+            format!("{file_name} → {peer_name}"),
+        );
 
         let now = Instant::now();
         self.outgoing.insert(
@@ -719,7 +725,11 @@ impl Engine {
                 if is_transfer_complete_ack(&req) {
                     let fname = out.sender.file_name().to_string();
                     let total = out.sender.total_size();
-                    let p_name = self.peer_name(&out.peer_id);
+                    let p_name = self
+                        .peers
+                        .get(&out.peer_id)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_else(|| short_id(&out.peer_id));
                     self.stats.files_count += 1;
                     self.stats.bytes_total = self.stats.bytes_total.saturating_add(total);
                     self.record_finished_transfer(
@@ -908,7 +918,11 @@ impl Engine {
                 last_seen_secs: now.duration_since(p.last_seen).as_secs(),
             })
             .collect();
-        peers.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+        peers.sort_by(|a, b| {
+            b.connected
+                .cmp(&a.connected)
+                .then_with(|| a.name.cmp(&b.name))
+        });
 
         let mut transfers = Vec::new();
         for (tid, out) in &self.outgoing {
@@ -925,8 +939,8 @@ impl Engine {
         }
         for (tid, inc) in &self.incoming {
             let total_chunks = inc.receiver.plan().total_chunks().max(1);
-            let frac = (inc.receiver.received_chunks_count() as f32 / total_chunks as f32)
-                .clamp(0.0, 1.0);
+            let frac =
+                (inc.receiver.received_chunks_count() as f32 / total_chunks as f32).clamp(0.0, 1.0);
             transfers.push(TransferDto {
                 id: tid.clone(),
                 file_name: inc.file_name.clone(),
