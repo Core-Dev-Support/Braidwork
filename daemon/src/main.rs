@@ -8,7 +8,7 @@ use std::sync::mpsc;
 
 fn print_usage() {
     eprintln!(
-        "Usage:
+        "Usage (no arguments defaults to 'run'):
   braidworkd run [--name <NAME>] [--lan-port <PORT>] [--ipc-port <PORT>] [--no-clipboard] [--no-notifications]
   braidworkd status [--ipc-port <PORT>]
   braidworkd devices [--ipc-port <PORT>]
@@ -18,12 +18,17 @@ fn print_usage() {
     );
 }
 
+fn wait_before_exit(launched_directly: bool) {
+    if launched_directly {
+        eprintln!("Press Enter to exit...");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        print_usage();
-        std::process::exit(1);
-    }
+    let launched_directly = args.is_empty();
 
     let mut ipc_port = config::DEFAULT_IPC_PORT;
     let mut lan_port = config::DEFAULT_LAN_PORT;
@@ -64,23 +69,27 @@ fn main() {
         i += 1;
     }
 
-    let Some(cmd) = positional.first().map(|s| s.as_str()) else {
-        print_usage();
-        std::process::exit(1);
-    };
+    let cmd = positional.first().map_or("run", String::as_str);
 
     match cmd {
         "run" => {
             let (tx, rx) = mpsc::channel();
             if let Err(e) = ipc::spawn_ipc_server(ipc_port, tx) {
                 eprintln!("[braidworkd] failed to bind IPC on 127.0.0.1:{ipc_port}: {e}");
+                wait_before_exit(launched_directly);
                 std::process::exit(1);
             }
             println!("[braidworkd] IPC listening on 127.0.0.1:{ipc_port}");
             match DaemonEngine::start(name, lan_port, !no_clipboard, !no_notifications) {
-                Ok(mut eng) => eng.run(rx),
+                Ok(mut eng) => {
+                    println!(
+                        "[braidworkd] running. Connect from the Braidwork app on your phone, or press Ctrl+C to stop."
+                    );
+                    eng.run(rx);
+                }
                 Err(e) => {
                     eprintln!("[braidworkd] failed to start engine: {e}");
+                    wait_before_exit(launched_directly);
                     std::process::exit(1);
                 }
             }
