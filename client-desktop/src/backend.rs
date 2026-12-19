@@ -16,7 +16,6 @@ use braidwork_core::{
     FL_EV_DISCOVERED, FL_EV_FRAME, FL_EV_INCOMING, FL_EV_NOTICE,
 };
 use prost::Message;
-use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -39,7 +38,7 @@ const PEER_STALE_TIMEOUT: Duration = Duration::from_secs(35);
 const CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const HISTORY_LIMIT: usize = 40;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct PeerDto {
     pub id: String,
     pub name: String,
@@ -48,11 +47,13 @@ pub struct PeerDto {
     pub ip: String,
     pub port: u16,
     pub connected: bool,
+    #[allow(dead_code)]
     pub last_seen_secs: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TransferDto {
+    #[allow(dead_code)]
     pub id: String,
     pub file_name: String,
     pub peer_name: String,
@@ -62,7 +63,7 @@ pub struct TransferDto {
     pub status: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct ClipboardItemDto {
     pub from: String,
     pub text: String,
@@ -70,7 +71,7 @@ pub struct ClipboardItemDto {
     pub outgoing: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct NotificationDto {
     pub from: String,
     pub app: String,
@@ -80,7 +81,7 @@ pub struct NotificationDto {
     pub time: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct ActivityDto {
     pub kind: String,
     pub title: String,
@@ -88,14 +89,14 @@ pub struct ActivityDto {
     pub time: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default)]
 pub struct ShareStatsDto {
     pub clipboard_count: u64,
     pub files_count: u64,
     pub bytes_total: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct AppSnapshot {
     pub device_id: String,
     pub fingerprint: String,
@@ -1066,7 +1067,7 @@ fn default_device_name() -> String {
         .unwrap_or_else(|_| "Braidwork Desktop".to_string())
 }
 
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         if let Ok(appdata) = std::env::var("APPDATA") {

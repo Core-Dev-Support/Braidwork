@@ -20,7 +20,7 @@ jobs:
     runs-on: windows-latest
     defaults:
       run:
-        working-directory: client-desktop/src-tauri
+        working-directory: client-desktop
 
     steps:
       - uses: actions/checkout@v4
@@ -38,9 +38,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            client-desktop/src-tauri
+            client-desktop
             core
-          key: desktop-app-windows
+          key: desktop-egui-windows
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
@@ -58,14 +58,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Braidwork-Windows-x64
-          path: client-desktop/src-tauri/target/dist/Braidwork.exe
+          path: client-desktop/target/dist/Braidwork.exe
 
   linux:
     name: Linux x64 (braidwork)
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: client-desktop/src-tauri
+        working-directory: client-desktop
 
     steps:
       - uses: actions/checkout@v4
@@ -76,11 +76,11 @@ jobs:
           sudo apt-get install -y \
             protobuf-compiler \
             libx11-dev \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libgtk-3-dev
 
       - name: Установка Rust
         uses: dtolnay/rust-toolchain@stable
@@ -89,9 +89,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            client-desktop/src-tauri
+            client-desktop
             core
-          key: desktop-app-linux
+          key: desktop-egui-linux
 
       - name: Форматирование
         run: cargo fmt --all -- --check
@@ -106,4 +106,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Braidwork-Linux-x64
-          path: client-desktop/src-tauri/target/release/braidwork
+          path: client-desktop/target/release/braidwork

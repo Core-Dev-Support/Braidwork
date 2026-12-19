@@ -1,0 +1,21 @@
+[package]
+name = "braidwork-desktop"
+version = "0.9.60"
+edition = "2021"
+description = "Standalone cross-platform desktop client for Braidwork (Windows & Linux)"
+
+[[bin]]
+name = "braidwork"
+path = "src/main.rs"
+
+[dependencies]
+arboard = "3.4"
+braidwork-core = { path = "../core" }
+eframe = { version = "0.31", features = ["glow", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+notify-rust = "4.11"
+prost = "0.13"
+rfd = "0.15"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
