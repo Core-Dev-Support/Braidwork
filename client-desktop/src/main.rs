@@ -52,7 +52,8 @@ impl eframe::App for BraidworkApp {
                 }
             }
             if count > 0 {
-                self.ui_state.show_toast(format!("Отправка {count} файл(ов)..."));
+                self.ui_state
+                    .show_toast(format!("Отправка {count} файл(ов)..."));
                 self.ui_state.sub = Some(screens::SubScreen::Files);
             }
         }

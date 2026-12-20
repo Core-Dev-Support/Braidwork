@@ -217,16 +217,16 @@ impl DesktopBackend {
 
         std::thread::Builder::new()
             .name("bw-desktop-core".to_string())
-            .spawn(
-                move || match Engine::start(name, downloads_dir, settings, snapshot_bg.clone()) {
+            .spawn(move || {
+                match Engine::start(name, downloads_dir, settings, snapshot_bg.clone()) {
                     Ok(mut eng) => eng.run(rx),
                     Err(e) => {
                         if let Ok(mut s) = snapshot_bg.lock() {
                             s.problem = e;
                         }
                     }
-                },
-            )
+                }
+            })
             .ok();
 
         Self { snapshot, tx }
@@ -446,11 +446,7 @@ impl Engine {
                 if let Some(text) = self.os_bridge.read_clipboard_now(CLIPBOARD_MAX) {
                     self.send_clipboard_text(&target, text);
                 } else {
-                    self.push_activity(
-                        "info",
-                        "Буфер пуст",
-                        "Нет текста для отправки".to_string(),
-                    );
+                    self.push_activity("info", "Буфер пуст", "Нет текста для отправки".to_string());
                 }
             }
             UiCommand::SendFile { target, path } => {
@@ -527,8 +523,7 @@ impl Engine {
     fn initiate_connect(&mut self, ip: &str, port: u16) {
         if let Some(octets) = parse_ipv4(ip) {
             let mut conn = FlHandle(0);
-            let st =
-                unsafe { fl_transport_connect(self.handle, octets.as_ptr(), port, &mut conn) };
+            let st = unsafe { fl_transport_connect(self.handle, octets.as_ptr(), port, &mut conn) };
             if st == 0 {
                 self.push_activity("link", "Подключение", format!("Канал к {ip}:{port}"));
             } else {

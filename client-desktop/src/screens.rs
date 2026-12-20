@@ -786,7 +786,11 @@ fn render_family(
                             egui::RichText::new(format!(
                                 "{} · {}",
                                 td.fingerprint,
-                                if td.online { "На связи" } else { "Не в сети" }
+                                if td.online {
+                                    "На связи"
+                                } else {
+                                    "Не в сети"
+                                }
                             ))
                             .font(regular_font(12.0))
                             .color(pal.ink_2),
@@ -1059,7 +1063,8 @@ fn render_sub(
                     state.show_toast("Подключение...");
                 }
             } else {
-                if primary_button(ui, "Отправить файлы", Some(Icon::Upload), pal).clicked() {
+                if primary_button(ui, "Отправить файлы", Some(Icon::Upload), pal).clicked()
+                {
                     spawn_multi_file_picker(tx.clone(), p.id.clone());
                     state.show_toast("Выберите файлы...");
                 }
@@ -1080,11 +1085,13 @@ fn render_sub(
             }
             ui.add_space(8.0);
             if p.trust_status == "trusted" {
-                if secondary_button(ui, "Забыть устройство", Some(Icon::Shield), pal).clicked() {
+                if secondary_button(ui, "Забыть устройство", Some(Icon::Shield), pal).clicked()
+                {
                     let _ = tx.send(UiCommand::ForgetPeer { id: p.id.clone() });
                     state.show_toast("Удалено из семьи");
                 }
-            } else if secondary_button(ui, "Сопрячь (в семью)", Some(Icon::Shield), pal).clicked() {
+            } else if secondary_button(ui, "Сопрячь (в семью)", Some(Icon::Shield), pal).clicked()
+            {
                 let _ = tx.send(UiCommand::TrustPeer {
                     id: p.id.clone(),
                     fingerprint: p.fingerprint.clone(),
@@ -1460,7 +1467,13 @@ fn render_sub(
             });
         }
         SubScreen::Background => {
-            sub_header(ui, state, "Фоновая работа", "Автозапуск и доступ в сети", pal);
+            sub_header(
+                ui,
+                state,
+                "Фоновая работа",
+                "Автозапуск и доступ в сети",
+                pal,
+            );
             bw_card(ui, 24, pal.surface, 16, 12, |ui| {
                 let mut auto = state.autostart;
                 ui.horizontal(|ui| {
