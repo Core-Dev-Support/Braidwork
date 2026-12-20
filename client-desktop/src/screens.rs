@@ -1,5 +1,6 @@
 use crate::backend::{AppSnapshot, PeerDto, UiCommand};
 use crate::icons::{draw_icon, Icon};
+use crate::storage;
 use crate::theme::{bold_font, regular_font, Palette, ThemeChoice};
 use crate::widgets::{
     activity_rings, bw_card, bw_switch, icon_button, icon_tile, icon_tile_custom, primary_button,
@@ -32,6 +33,7 @@ pub enum SubScreen {
     Pair,
     Network,
     Security,
+    Background,
     Appearance,
     Core,
     About,
@@ -52,6 +54,7 @@ pub struct UiState {
     pub ble_on: bool,
     pub soft_ap_on: bool,
     pub theme: ThemeChoice,
+    pub autostart: bool,
     pub clip_input: String,
     pub pair_ip: String,
     pub pair_port: String,
@@ -68,6 +71,7 @@ impl Default for UiState {
             ble_on: false,
             soft_ap_on: false,
             theme: ThemeChoice::load(),
+            autostart: storage::is_autostart_enabled(),
             clip_input: String::new(),
             pair_ip: String::new(),
             pair_port: "42424".to_string(),
@@ -80,6 +84,14 @@ impl UiState {
     pub fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
     }
+
+    pub fn active_drop_target(&self) -> String {
+        if let Some(SubScreen::Device(ref id)) = self.sub {
+            id.clone()
+        } else {
+            "all".to_string()
+        }
+    }
 }
 
 pub fn render_content(
@@ -87,11 +99,10 @@ pub fn render_content(
     state: &mut UiState,
     snap: &AppSnapshot,
     tx: &mpsc::Sender<UiCommand>,
-    downloads_dir: &Path,
     pal: Palette,
 ) {
     if let Some(sub) = state.sub.clone() {
-        render_sub(ui, state, sub, snap, tx, downloads_dir, pal);
+        render_sub(ui, state, sub, snap, tx, pal);
         return;
     }
 
@@ -99,7 +110,7 @@ pub fn render_content(
         Tab::Home => render_home(ui, state, snap, pal),
         Tab::Devices => render_devices(ui, state, snap, pal),
         Tab::Share => render_share(ui, state, snap, pal),
-        Tab::Family => render_family(ui, state, snap, pal),
+        Tab::Family => render_family(ui, state, snap, tx, pal),
         Tab::Settings => render_settings(ui, state, snap, pal),
     }
 }
@@ -478,7 +489,7 @@ fn render_devices(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pal
 }
 
 fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 114.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 122.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -506,29 +517,54 @@ fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool 
         dot_col,
     );
 
+    if let Some(pct) = p.battery_percent {
+        let batt = if p.charging {
+            format!("{pct}% ⚡")
+        } else {
+            format!("{pct}%")
+        };
+        ui.painter().text(
+            Pos2::new(rect.right() - 32.0, rect.top() + 24.0),
+            Align2::RIGHT_CENTER,
+            batt,
+            regular_font(11.5),
+            pal.ink_2,
+        );
+    }
+
     ui.painter().text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 36.0),
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 40.0),
         Align2::LEFT_CENTER,
         &p.name,
         bold_font(15.0),
         pal.ink,
     );
-    let plat = if p.platform.is_empty() {
-        "LAN"
-    } else {
-        &p.platform
-    };
     let st = if p.connected {
         "На связи"
     } else {
         "Рядом"
     };
+    let tag = match p.trust_status.as_str() {
+        "trusted" => "Семья",
+        "changed" => "Ключ!",
+        _ => {
+            if p.platform.is_empty() {
+                "LAN"
+            } else {
+                &p.platform
+            }
+        }
+    };
     ui.painter().text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 18.0),
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 20.0),
         Align2::LEFT_CENTER,
-        format!("{st} · {plat}"),
+        format!("{st} · {tag}"),
         regular_font(12.0),
-        pal.ink_2,
+        if p.trust_status == "changed" {
+            pal.danger
+        } else {
+            pal.ink_2
+        },
     );
     resp.clicked()
 }
@@ -624,7 +660,7 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
             ui,
             Some((Icon::Folder, Tone::Green)),
             "Файлы и хранилище",
-            &format!("{} передач · папка загрузок", snap.transfers.len()),
+            &format!("{} передач · перетащите файл сюда", snap.transfers.len()),
             "",
             dark_div,
         ) {
@@ -655,7 +691,13 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
     });
 }
 
-fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palette) {
+fn render_family(
+    ui: &mut Ui,
+    state: &mut UiState,
+    snap: &AppSnapshot,
+    tx: &mpsc::Sender<UiCommand>,
+    pal: Palette,
+) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(
@@ -665,8 +707,8 @@ fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pale
             );
             ui.label(
                 egui::RichText::new(format!(
-                    "{} устройств · без сервера и аккаунта",
-                    snap.peers.len()
+                    "{} доверенных · без сервера и аккаунта",
+                    snap.trusted_devices.len()
                 ))
                 .font(regular_font(14.0))
                 .color(pal.ink_2),
@@ -687,7 +729,7 @@ fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pale
             ui.add_space(6.0);
             ui.vertical(|ui| {
                 ui.label(
-                    egui::RichText::new("Локальная семья")
+                    egui::RichText::new("Это устройство")
                         .font(bold_font(19.0))
                         .color(pal.ink),
                 );
@@ -705,28 +747,123 @@ fn render_family(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pale
         });
     });
 
-    ui.add_space(14.0);
-    bw_card(ui, 24, pal.surface, 18, 22, |ui| {
-        ui.vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new("Как работает доверие")
-                    .font(bold_font(16.0))
-                    .color(pal.ink),
-            );
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Канал между устройствами защищён Noise XX из коробки. Сопряжение по QR и Gossip-список семьи — следующий шаг по плану.",
-                )
-                .font(regular_font(13.0))
-                .color(pal.ink_2),
-            );
+    section_title(ui, "Доверенные устройства", pal.ink_2);
+    if snap.trusted_devices.is_empty() {
+        bw_card(ui, 24, pal.surface, 18, 22, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("Пока никого не сопрягли")
+                        .font(bold_font(15.5))
+                        .color(pal.ink),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Откройте устройство рядом и нажмите «Сопрячь» — дальше ПК будет подключаться к нему автоматически.",
+                    )
+                    .font(regular_font(13.0))
+                    .color(pal.ink_2),
+                );
+            });
         });
-    });
+    } else {
+        bw_card(ui, 24, pal.surface, 0, 4, |ui| {
+            for (i, td) in snap.trusted_devices.iter().enumerate() {
+                if i > 0 {
+                    row_divider(ui, pal, 68.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    let tone = if td.online { Tone::Green } else { Tone::Purple };
+                    icon_tile(ui, Icon::Shield, tone, 36.0, 11, pal);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(&td.name)
+                                .font(bold_font(14.5))
+                                .color(pal.ink),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}",
+                                td.fingerprint,
+                                if td.online { "На связи" } else { "Не в сети" }
+                            ))
+                            .font(regular_font(12.0))
+                            .color(pal.ink_2),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(12.0);
+                        if ui
+                            .button(
+                                egui::RichText::new("Забыть")
+                                    .font(regular_font(12.0))
+                                    .color(pal.danger),
+                            )
+                            .clicked()
+                        {
+                            let _ = tx.send(UiCommand::ForgetPeer { id: td.id.clone() });
+                            state.show_toast("Устройство удалено из семьи");
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
+    }
+
+    let nearby: Vec<&PeerDto> = snap
+        .peers
+        .iter()
+        .filter(|p| p.trust_status != "trusted")
+        .collect();
+    if !nearby.is_empty() {
+        section_title(ui, "Рядом (не сопряжены)", pal.ink_2);
+        bw_card(ui, 24, pal.surface, 0, 4, |ui| {
+            for (i, p) in nearby.iter().enumerate() {
+                if i > 0 {
+                    row_divider(ui, pal, 68.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    icon_tile(ui, peer_icon(&p.device_kind), Tone::Blue, 36.0, 11, pal);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(&p.name)
+                                .font(bold_font(14.5))
+                                .color(pal.ink),
+                        );
+                        ui.label(
+                            egui::RichText::new(&p.fingerprint)
+                                .font(egui::FontId::monospace(11.5))
+                                .color(pal.ink_2),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(12.0);
+                        if ui
+                            .button(
+                                egui::RichText::new("Сопрячь")
+                                    .font(bold_font(12.0))
+                                    .color(pal.accent),
+                            )
+                            .clicked()
+                        {
+                            let _ = tx.send(UiCommand::TrustPeer {
+                                id: p.id.clone(),
+                                fingerprint: p.fingerprint.clone(),
+                            });
+                            state.show_toast("Устройство добавлено в семью");
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
+    }
 
     ui.add_space(16.0);
-    if primary_button(ui, "Подключить устройство", Some(Icon::Plus), pal).clicked()
-    {
+    if primary_button(ui, "Подключить по IP", Some(Icon::Plus), pal).clicked() {
         state.sub = Some(SubScreen::Pair);
     }
 }
@@ -760,6 +897,22 @@ fn render_settings(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pa
             pal,
         ) {
             state.sub = Some(SubScreen::Security);
+        }
+        row_divider(ui, pal, 68.0);
+        if nav_row(
+            ui,
+            Some((Icon::Cpu, Tone::Green)),
+            "Фоновая работа",
+            "",
+            if state.autostart {
+                "Автозапуск"
+            } else {
+                "Вручную"
+            },
+            pal,
+        ) {
+            state.autostart = storage::is_autostart_enabled();
+            state.sub = Some(SubScreen::Background);
         }
     });
 
@@ -850,7 +1003,6 @@ fn render_sub(
     sub: SubScreen,
     snap: &AppSnapshot,
     tx: &mpsc::Sender<UiCommand>,
-    downloads_dir: &Path,
     pal: Palette,
 ) {
     match sub {
@@ -887,6 +1039,14 @@ fn render_sub(
                                 .color(pal.ink_2),
                         );
                     });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (t_label, t_bg, t_fg) = match p.trust_status.as_str() {
+                            "trusted" => ("В семье", pal.online_bg, pal.online),
+                            "changed" => ("Ключ изм.", pal.warn_bg, pal.danger),
+                            _ => ("Не сверено", pal.surface_high, pal.ink_2),
+                        };
+                        status_chip(ui, t_label, t_bg, t_fg, None);
+                    });
                 });
             });
             ui.add_space(12.0);
@@ -899,21 +1059,44 @@ fn render_sub(
                     state.show_toast("Подключение...");
                 }
             } else {
-                if primary_button(ui, "Отправить файл", Some(Icon::Upload), pal).clicked()
-                {
-                    spawn_file_picker(tx.clone(), p.id.clone());
-                    state.show_toast("Выберите файл...");
+                if primary_button(ui, "Отправить файлы", Some(Icon::Upload), pal).clicked() {
+                    spawn_multi_file_picker(tx.clone(), p.id.clone());
+                    state.show_toast("Выберите файлы...");
                 }
                 ui.add_space(8.0);
-                if secondary_button(ui, "Отправить текст из буфера", Some(Icon::Clipboard), pal)
+                if secondary_button(ui, "Отправить мой буфер ПК", Some(Icon::Clipboard), pal)
                     .clicked()
                 {
-                    state.sub = Some(SubScreen::Clipboard);
+                    let _ = tx.send(UiCommand::SendCurrentClipboard {
+                        target: p.id.clone(),
+                    });
+                    state.show_toast("Буфер отправлен");
+                }
+                ui.add_space(8.0);
+                if secondary_button(ui, "Отключить", None, pal).clicked() {
+                    let _ = tx.send(UiCommand::DisconnectPeer { id: p.id.clone() });
+                    state.show_toast("Отключение...");
                 }
             }
+            ui.add_space(8.0);
+            if p.trust_status == "trusted" {
+                if secondary_button(ui, "Забыть устройство", Some(Icon::Shield), pal).clicked() {
+                    let _ = tx.send(UiCommand::ForgetPeer { id: p.id.clone() });
+                    state.show_toast("Удалено из семьи");
+                }
+            } else if secondary_button(ui, "Сопрячь (в семью)", Some(Icon::Shield), pal).clicked() {
+                let _ = tx.send(UiCommand::TrustPeer {
+                    id: p.id.clone(),
+                    fingerprint: p.fingerprint.clone(),
+                });
+                state.show_toast("Устройство сопряжено");
+            }
+
             section_title(ui, "О устройстве", pal.ink_2);
             bw_card(ui, 24, pal.surface, 0, 4, |ui| {
                 static_row(ui, None, "Идентификатор", "", &p.id, pal);
+                row_divider(ui, pal, 16.0);
+                static_row(ui, None, "Отпечаток", "", &p.fingerprint, pal);
                 row_divider(ui, pal, 16.0);
                 static_row(ui, None, "Адрес", "", &format!("{}:{}", p.ip, p.port), pal);
                 row_divider(ui, pal, 16.0);
@@ -932,7 +1115,45 @@ fn render_sub(
                     peer_kind_label(&p.device_kind),
                     pal,
                 );
+                row_divider(ui, pal, 16.0);
+                let ver = if p.core_version.is_empty() {
+                    "—"
+                } else {
+                    &p.core_version
+                };
+                static_row(ui, None, "Версия ядра", "", ver, pal);
+                if let Some(pct) = p.battery_percent {
+                    row_divider(ui, pal, 16.0);
+                    let b_txt = if p.charging {
+                        format!("{pct}% (заряжается)")
+                    } else {
+                        format!("{pct}%")
+                    };
+                    static_row(ui, None, "Заряд", "", &b_txt, pal);
+                }
+                if let Some(ago) = p.pulse_ago_secs {
+                    row_divider(ui, pal, 16.0);
+                    let p_txt = if p.pulse_fresh && ago < 8 {
+                        "только что".to_string()
+                    } else {
+                        format!("{ago} с назад")
+                    };
+                    static_row(ui, None, "Пульс", "", &p_txt, pal);
+                }
             });
+
+            if !p.trail.is_empty() {
+                section_title(ui, "Журнал соединения", pal.ink_2);
+                bw_card(ui, 24, pal.surface, 14, 12, |ui| {
+                    for line in &p.trail {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .font(egui::FontId::monospace(11.5))
+                                .color(pal.ink_2),
+                        );
+                    }
+                });
+            }
         }
         SubScreen::Clipboard => {
             sub_header(ui, state, "Буфер обмена", "Синхронизация ПК ↔ телефон", pal);
@@ -956,12 +1177,22 @@ fn render_sub(
                             let _ = tx.send(UiCommand::UpdateSettings {
                                 clipboard_sync: enabled,
                                 desktop_notifications: snap.desktop_notifications,
+                                auto_connect_trusted: snap.auto_connect_trusted,
                             });
                         }
                     });
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(10.0);
+            if secondary_button(ui, "Отправить текущий буфер ПК", Some(Icon::Clipboard), pal)
+                .clicked()
+            {
+                let _ = tx.send(UiCommand::SendCurrentClipboard {
+                    target: "all".to_string(),
+                });
+                state.show_toast("Текущий буфер отправлен");
+            }
+            ui.add_space(10.0);
             bw_card(ui, 24, pal.surface, 14, 14, |ui| {
                 ui.add_sized(
                     [ui.available_width(), 74.0],
@@ -981,7 +1212,7 @@ fn render_sub(
                     }
                 }
             });
-            section_title(ui, "История", pal.ink_2);
+            section_title(ui, "История (нажмите, чтобы скопировать)", pal.ink_2);
             bw_card(ui, 24, pal.surface, 0, 4, |ui| {
                 if snap.clipboard_history.is_empty() {
                     ui.add_space(18.0);
@@ -1003,7 +1234,10 @@ fn render_sub(
                         } else {
                             format!("От {} · {}", c.from, c.time)
                         };
-                        static_row(ui, None, &c.text, &sub_txt, "", pal);
+                        if nav_row(ui, None, &c.text, &sub_txt, "Копия", pal) {
+                            ui.ctx().copy_text(c.text.clone());
+                            state.show_toast("Скопировано в буфер");
+                        }
                     }
                 }
             });
@@ -1013,18 +1247,30 @@ fn render_sub(
                 ui,
                 state,
                 "Файлы",
-                "Прямая передача с BLAKE3 и докачкой",
+                "Перетащите файлы в окно или выберите вручную",
                 pal,
             );
-            if primary_button(ui, "Выбрать и отправить файл", Some(Icon::Upload), pal).clicked()
+            if primary_button(ui, "Выбрать и отправить файлы", Some(Icon::Upload), pal).clicked()
             {
-                spawn_file_picker(tx.clone(), "all".to_string());
-                state.show_toast("Выберите файл...");
+                spawn_multi_file_picker(tx.clone(), "all".to_string());
+                state.show_toast("Выберите файлы...");
             }
             ui.add_space(8.0);
             if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked()
             {
-                open_folder(downloads_dir);
+                open_folder(Path::new(&snap.downloads_dir));
+            }
+            ui.add_space(8.0);
+            if secondary_button(ui, "Изменить папку загрузок", Some(Icon::Settings), pal).clicked()
+            {
+                let tx_c = tx.clone();
+                std::thread::spawn(move || {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        let _ = tx_c.send(UiCommand::SetDownloadsDir {
+                            path: folder.to_string_lossy().into_owned(),
+                        });
+                    }
+                });
             }
             section_title(ui, "Передачи", pal.ink_2);
             bw_card(ui, 24, pal.surface, 0, 4, |ui| {
@@ -1044,14 +1290,23 @@ fn render_sub(
                             row_divider(ui, pal, 68.0);
                         }
                         let arrow = if t.direction == "out" { "→" } else { "←" };
+                        let is_active = t.status == "active" || t.status == "verifying";
                         let st = match t.status.as_str() {
                             "done" => "Готово".to_string(),
                             "error" => "Ошибка".to_string(),
-                            _ => format!("{}%", (t.progress * 100.0).round() as u32),
+                            "cancelled" => "Отменено".to_string(),
+                            _ => {
+                                let pct = (t.progress * 100.0).round() as u32;
+                                if t.speed_bps > 0 {
+                                    format!("{pct}% · {}/с", format_bytes(t.speed_bps))
+                                } else {
+                                    format!("{pct}%")
+                                }
+                            }
                         };
                         let tone = match t.status.as_str() {
                             "done" => Tone::Green,
-                            "error" => Tone::Orange,
+                            "error" | "cancelled" => Tone::Orange,
                             _ => Tone::Blue,
                         };
                         let subtitle = format!(
@@ -1059,20 +1314,48 @@ fn render_sub(
                             t.peer_name,
                             format_bytes(t.total_bytes)
                         );
-                        static_row(
-                            ui,
-                            Some((Icon::Folder, tone)),
-                            &t.file_name,
-                            &subtitle,
-                            "",
-                            pal,
-                        );
-                        if t.status == "active" || t.status == "verifying" {
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            icon_tile(ui, Icon::Folder, tone, 36.0, 11, pal);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(&t.file_name)
+                                        .font(bold_font(14.0))
+                                        .color(pal.ink),
+                                );
+                                ui.label(
+                                    egui::RichText::new(subtitle)
+                                        .font(regular_font(12.0))
+                                        .color(pal.ink_2),
+                                );
+                            });
+                            if is_active {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space(12.0);
+                                        if ui
+                                            .button(
+                                                egui::RichText::new("Отмена")
+                                                    .font(regular_font(12.0))
+                                                    .color(pal.danger),
+                                            )
+                                            .clicked()
+                                        {
+                                            let _ = tx.send(UiCommand::CancelTransfer {
+                                                id: t.id.clone(),
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                        if is_active {
                             let (bar, _) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width() - 32.0, 6.0),
                                 Sense::hover(),
                             );
-                            let shifted = bar.translate(Vec2::new(16.0, -4.0));
+                            let shifted = bar.translate(Vec2::new(16.0, 2.0));
                             ui.painter().rect_filled(
                                 shifted,
                                 CornerRadius::same(3),
@@ -1086,6 +1369,7 @@ fn render_sub(
                                 pal.accent_active,
                             );
                         }
+                        ui.add_space(8.0);
                     }
                 }
             });
@@ -1112,6 +1396,7 @@ fn render_sub(
                             let _ = tx.send(UiCommand::UpdateSettings {
                                 clipboard_sync: snap.clipboard_sync,
                                 desktop_notifications: enabled,
+                                auto_connect_trusted: snap.auto_connect_trusted,
                             });
                         }
                     });
@@ -1135,17 +1420,116 @@ fn render_sub(
                             row_divider(ui, pal, 68.0);
                         }
                         let sub_txt = format!("{} · {} · {} · {}", n.body, n.from, n.app, n.time);
-                        static_row(
-                            ui,
-                            Some((Icon::Bell, Tone::Purple)),
-                            &n.title,
-                            &sub_txt,
-                            "",
-                            pal,
-                        );
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            icon_tile(ui, Icon::Bell, Tone::Purple, 36.0, 11, pal);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(&n.title)
+                                        .font(bold_font(14.0))
+                                        .color(pal.ink),
+                                );
+                                ui.label(
+                                    egui::RichText::new(sub_txt)
+                                        .font(regular_font(12.0))
+                                        .color(pal.ink_2),
+                                );
+                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add_space(12.0);
+                                    if ui
+                                        .button(
+                                            egui::RichText::new("Скрыть")
+                                                .font(regular_font(12.0))
+                                                .color(pal.ink_2),
+                                        )
+                                        .clicked()
+                                    {
+                                        let _ = tx.send(UiCommand::DismissNotification {
+                                            android_key: n.android_key.clone(),
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(6.0);
                     }
                 }
             });
+        }
+        SubScreen::Background => {
+            sub_header(ui, state, "Фоновая работа", "Автозапуск и доступ в сети", pal);
+            bw_card(ui, 24, pal.surface, 16, 12, |ui| {
+                let mut auto = state.autostart;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Запускать вместе с ОС")
+                                .font(bold_font(15.5))
+                                .color(pal.ink),
+                        );
+                        ui.label(
+                            egui::RichText::new("Старт Braidwork при входе в систему")
+                                .font(regular_font(12.5))
+                                .color(pal.ink_2),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if bw_switch(ui, &mut auto, pal).changed() {
+                            match storage::set_autostart(auto) {
+                                Ok(()) => {
+                                    state.autostart = auto;
+                                    state.show_toast(if auto {
+                                        "Автозапуск включён"
+                                    } else {
+                                        "Автозапуск выключен"
+                                    });
+                                }
+                                Err(e) => state.show_toast(e),
+                            }
+                        }
+                    });
+                });
+                row_divider(ui, pal, 0.0);
+                ui.add_space(6.0);
+                let mut ac = snap.auto_connect_trusted;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Автоподключение к семье")
+                                .font(bold_font(15.5))
+                                .color(pal.ink),
+                        );
+                        ui.label(
+                            egui::RichText::new("Сам соединяется с сопряжёнными устройствами")
+                                .font(regular_font(12.5))
+                                .color(pal.ink_2),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if bw_switch(ui, &mut ac, pal).changed() {
+                            let _ = tx.send(UiCommand::UpdateSettings {
+                                clipboard_sync: snap.clipboard_sync,
+                                desktop_notifications: snap.desktop_notifications,
+                                auto_connect_trusted: ac,
+                            });
+                        }
+                    });
+                });
+            });
+            #[cfg(target_os = "windows")]
+            {
+                ui.add_space(12.0);
+                if secondary_button(ui, "Открыть брандмауэр Windows", Some(Icon::Shield), pal)
+                    .clicked()
+                {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "wf.msc"])
+                        .spawn();
+                }
+            }
         }
         SubScreen::Mirror => {
             sub_header(ui, state, "Зеркало экрана", "Скоро", pal);
@@ -1294,7 +1678,7 @@ fn render_sub(
             ui.add_space(12.0);
             if secondary_button(ui, "Открыть папку загрузок", Some(Icon::Folder), pal).clicked()
             {
-                open_folder(downloads_dir);
+                open_folder(Path::new(&snap.downloads_dir));
             }
         }
         SubScreen::About => {
@@ -1546,13 +1930,15 @@ pub fn render_bottom_nav(ctx: &egui::Context, active: &mut Tab, dark_bar: bool, 
         });
 }
 
-fn spawn_file_picker(tx: mpsc::Sender<UiCommand>, target: String) {
+fn spawn_multi_file_picker(tx: mpsc::Sender<UiCommand>, target: String) {
     std::thread::spawn(move || {
-        if let Some(path) = rfd::FileDialog::new().pick_file() {
-            let _ = tx.send(UiCommand::SendFile {
-                target,
-                path: path.to_string_lossy().into_owned(),
-            });
+        if let Some(paths) = rfd::FileDialog::new().pick_files() {
+            for path in paths {
+                let _ = tx.send(UiCommand::SendFile {
+                    target: target.clone(),
+                    path: path.to_string_lossy().into_owned(),
+                });
+            }
         }
     });
 }

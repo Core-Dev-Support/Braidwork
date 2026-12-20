@@ -54,6 +54,33 @@ jobs:
           New-Item -ItemType Directory -Force -Path target/dist | Out-Null
           Copy-Item target/release/braidwork.exe target/dist/Braidwork.exe -Force
 
+      - name: Сборка установщика Windows (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found"
+          }
+          & $iscc installer\Braidwork.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Загрузка установщика Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: Braidwork-Setup-Windows-x64
+          path: client-desktop/installer/Output/Braidwork-Setup-x64.exe
+
       - name: Загрузка артефакта Windows
         uses: actions/upload-artifact@v4
         with:

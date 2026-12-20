@@ -66,6 +66,21 @@ impl OsBridge {
         Some(text)
     }
 
+    pub fn read_clipboard_now(&mut self, max_bytes: usize) -> Option<String> {
+        if self.clipboard.is_none() {
+            let (cb, initial) = Self::open_clipboard();
+            self.clipboard = cb;
+            self.last_clipboard = initial;
+        }
+        let cb = self.clipboard.as_mut()?;
+        let text = cb.get_text().ok()?;
+        if text.is_empty() || text.len() > max_bytes {
+            return None;
+        }
+        self.last_clipboard = Some(text.clone());
+        Some(text)
+    }
+
     pub fn apply_remote_clipboard(&mut self, text: &str) {
         self.last_clipboard = Some(text.to_string());
         if !self.clipboard_enabled {

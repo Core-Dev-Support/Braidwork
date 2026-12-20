@@ -4,10 +4,11 @@ mod backend;
 mod icons;
 mod os_bridge;
 mod screens;
+mod storage;
 mod theme;
 mod widgets;
 
-use backend::DesktopBackend;
+use backend::{DesktopBackend, UiCommand};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Frame, IconData, Margin, Vec2, ViewportBuilder,
 };
@@ -34,6 +35,27 @@ impl BraidworkApp {
 impl eframe::App for BraidworkApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.request_repaint_after(Duration::from_millis(500));
+
+        // Handle drag-and-drop file sending anywhere onto the window.
+        let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
+        if !dropped_files.is_empty() {
+            let target = self.ui_state.active_drop_target();
+            let mut count = 0usize;
+            for f in dropped_files {
+                if let Some(path) = f.path {
+                    let _ = self.backend.tx.send(UiCommand::SendFile {
+                        target: target.clone(),
+                        path: path.to_string_lossy().into_owned(),
+                    });
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                self.ui_state.show_toast(format!("Отправка {count} файл(ов)..."));
+                self.ui_state.sub = Some(screens::SubScreen::Files);
+            }
+        }
 
         let is_dark = self.ui_state.theme.is_dark(ctx);
         let pal = Palette::for_dark(is_dark);
@@ -92,7 +114,6 @@ impl eframe::App for BraidworkApp {
                                     &mut self.ui_state,
                                     &snap,
                                     &self.backend.tx,
-                                    &self.backend.downloads_dir,
                                     pal,
                                 );
                             });
@@ -101,6 +122,30 @@ impl eframe::App for BraidworkApp {
 
         if self.ui_state.sub.is_none() {
             render_bottom_nav(ctx, &mut self.ui_state.tab, is_share, pal);
+        }
+
+        if hovering_files {
+            egui::Area::new(egui::Id::new("bw_drop_overlay"))
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    let screen = ctx.screen_rect();
+                    ui.painter().rect_filled(
+                        screen,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(0x1A, 0x6F, 0xDB, 0x35),
+                    );
+                    Frame::new()
+                        .fill(pal.surface)
+                        .corner_radius(CornerRadius::same(24))
+                        .inner_margin(Margin::symmetric(28, 22))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new("Отпустите файлы для отправки")
+                                    .font(bold_font(18.0))
+                                    .color(pal.accent),
+                            );
+                        });
+                });
         }
 
         if let Some((msg, at)) = self.ui_state.toast.clone() {
