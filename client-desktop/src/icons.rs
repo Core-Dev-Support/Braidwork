@@ -28,6 +28,8 @@ pub enum Icon {
     Hotspot,
     Globe,
     Upload,
+    Bolt,
+    Refresh,
 }
 
 fn pt(rect: Rect, x: f32, y: f32) -> Pos2 {
@@ -459,6 +461,41 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter,
                 rect,
                 &[(7.5, 9.0), (12.0, 4.5), (16.5, 9.0)],
+                color,
+                w,
+            );
+        }
+        Icon::Bolt => {
+            line(
+                painter,
+                rect,
+                &[
+                    (13.5, 2.5),
+                    (5.5, 13.5),
+                    (11.8, 13.5),
+                    (10.5, 21.5),
+                    (18.5, 10.5),
+                    (12.2, 10.5),
+                    (13.5, 2.5),
+                ],
+                color,
+                w,
+            );
+        }
+        Icon::Refresh => {
+            arc(
+                painter,
+                pt(rect, 12.0, 12.0),
+                7.5 * s,
+                -140.0,
+                140.0,
+                color,
+                w,
+            );
+            line(
+                painter,
+                rect,
+                &[(5.5, 4.5), (6.5, 8.8), (10.8, 7.6)],
                 color,
                 w,
             );

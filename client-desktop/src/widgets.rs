@@ -182,6 +182,88 @@ pub fn section_title(ui: &mut Ui, text: &str, color: Color32) {
     ui.add_space(6.0);
 }
 
+pub fn section_heading(ui: &mut Ui, text: &str, color: Color32) {
+    ui.add_space(18.0);
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(text).font(bold_font(20.0)).color(color));
+    });
+    ui.add_space(8.0);
+}
+
+pub fn dashed_add_button(ui: &mut Ui, label: &str, pal: Palette) -> Response {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 54.0), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let dash_col = if pal.is_dark {
+        Color32::from_rgb(0x4D, 0x54, 0x62)
+    } else {
+        Color32::from_rgb(0xC2, 0xC8, 0xD4)
+    };
+    let fg = if pal.is_dark {
+        Color32::from_rgb(0xC2, 0xC5, 0xCE)
+    } else {
+        pal.ink_2
+    };
+    if resp.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(20),
+            Color32::from_rgba_unmultiplied(128, 134, 148, 22),
+        );
+    }
+    let r = 20.0_f32;
+    let dash = 8.0_f32;
+    let gap = 6.0_f32;
+    let stroke = egui::Stroke::new(1.5_f32, dash_col);
+    let draw_dashed = |a: Pos2, b: Pos2| {
+        let dir = b - a;
+        let len = dir.length();
+        if len <= 0.1 {
+            return;
+        }
+        let u = dir / len;
+        let mut t = 0.0;
+        while t < len {
+            let t2 = (t + dash).min(len);
+            ui.painter().line_segment([a + u * t, a + u * t2], stroke);
+            t += dash + gap;
+        }
+    };
+    draw_dashed(
+        Pos2::new(rect.left() + r, rect.top()),
+        Pos2::new(rect.right() - r, rect.top()),
+    );
+    draw_dashed(
+        Pos2::new(rect.left() + r, rect.bottom()),
+        Pos2::new(rect.right() - r, rect.bottom()),
+    );
+    draw_dashed(
+        Pos2::new(rect.left(), rect.top() + r),
+        Pos2::new(rect.left(), rect.bottom() - r),
+    );
+    draw_dashed(
+        Pos2::new(rect.right(), rect.top() + r),
+        Pos2::new(rect.right(), rect.bottom() - r),
+    );
+    let font = bold_font(15.0);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), fg);
+    let total_w = 24.0 + galley.size().x;
+    let sx = rect.center().x - total_w * 0.5;
+    let ir = Rect::from_center_size(Pos2::new(sx + 8.0, rect.center().y), Vec2::splat(18.0));
+    draw_icon(ui.painter(), ir, Icon::Plus, fg);
+    ui.painter().text(
+        Pos2::new(sx + 24.0 + galley.size().x * 0.5, rect.center().y),
+        Align2::CENTER_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp
+}
+
 pub fn activity_rings(
     ui: &mut Ui,
     size: f32,

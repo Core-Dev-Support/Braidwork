@@ -85,6 +85,7 @@ pub struct Palette {
     pub green: Color32,
     pub cyan: Color32,
     pub switch_off: Color32,
+    pub mode_idle: Color32,
     pub nav_bg: Color32,
 }
 
@@ -115,7 +116,8 @@ impl Palette {
             green: Color32::from_rgb(0x9B, 0xEA, 0x3C),
             cyan: Color32::from_rgb(0x4F, 0xE3, 0xF2),
             switch_off: Color32::from_rgb(0xDF, 0xE1, 0xE8),
-            nav_bg: Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 0xF5),
+            mode_idle: Color32::from_rgb(0xEB, 0xED, 0xF2),
+            nav_bg: Color32::WHITE,
         }
     }
 
@@ -145,7 +147,8 @@ impl Palette {
             green: Color32::from_rgb(0x9B, 0xEA, 0x3C),
             cyan: Color32::from_rgb(0x4F, 0xE3, 0xF2),
             switch_off: Color32::from_rgb(0x3A, 0x40, 0x49),
-            nav_bg: Color32::from_rgba_unmultiplied(0x25, 0x2A, 0x33, 0xF7),
+            mode_idle: Color32::from_rgb(0x31, 0x37, 0x43),
+            nav_bg: Color32::from_rgb(0x1E, 0x22, 0x2A),
         }
     }
 
@@ -301,4 +304,53 @@ pub fn paint_vertical_gradient(
     }
 
     painter.add(Shape::mesh(mesh));
+}
+
+pub fn paint_horizontal_gradient_3(
+    painter: &Painter,
+    rect: Rect,
+    radius: u8,
+    left: Color32,
+    mid: Color32,
+    right: Color32,
+) {
+    let steps = 24usize;
+    let seg_w = rect.width() / steps as f32;
+    painter.rect_filled(rect, CornerRadius::same(radius), mid);
+    for i in 0..steps {
+        let t = (i as f32 + 0.5) / steps as f32;
+        let col = if t < 0.5 {
+            lerp_color(left, mid, t * 2.0)
+        } else {
+            lerp_color(mid, right, (t - 0.5) * 2.0)
+        };
+        let r = Rect::from_min_size(
+            Pos2::new(rect.left() + i as f32 * seg_w, rect.top()),
+            egui::vec2(seg_w + 0.6, rect.height()),
+        );
+        let cr = if i == 0 {
+            CornerRadius {
+                nw: radius,
+                sw: radius,
+                ne: 0,
+                se: 0,
+            }
+        } else if i == steps - 1 {
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: radius,
+                se: radius,
+            }
+        } else {
+            CornerRadius::ZERO
+        };
+        painter.rect_filled(r, cr, col);
+    }
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }

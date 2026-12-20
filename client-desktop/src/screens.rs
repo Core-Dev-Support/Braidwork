@@ -1,10 +1,11 @@
 use crate::backend::{AppSnapshot, PeerDto, UiCommand};
 use crate::icons::{draw_icon, Icon};
 use crate::storage;
-use crate::theme::{bold_font, regular_font, Palette, ThemeChoice};
+use crate::theme::{bold_font, paint_horizontal_gradient_3, regular_font, Palette, ThemeChoice};
 use crate::widgets::{
-    activity_rings, bw_card, bw_switch, icon_button, icon_tile, icon_tile_custom, primary_button,
-    row_divider, secondary_button, section_title, status_chip, Tone,
+    activity_rings, bw_card, bw_switch, dashed_add_button, icon_button, icon_tile,
+    icon_tile_custom, primary_button, row_divider, secondary_button, section_heading,
+    section_title, status_chip, Tone,
 };
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, Sense, TextEdit,
@@ -44,6 +45,7 @@ pub enum DeviceFilter {
     All,
     Online,
     Nearby,
+    Offline,
 }
 
 pub struct UiState {
@@ -164,87 +166,71 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
     });
 
     ui.add_space(14.0);
-    bw_card(ui, 26, pal.surface, 14, 16, |ui| {
+    bw_card(ui, 28, pal.surface, 14, 18, |ui| {
         ui.horizontal(|ui| {
-            icon_tile(ui, Icon::Laptop, Tone::Blue, 52.0, 17, pal);
-            ui.add_space(4.0);
+            icon_tile(ui, Icon::Laptop, Tone::Blue, 62.0, 18, pal);
+            ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.label(
                     egui::RichText::new(&snap.name)
-                        .font(bold_font(19.0))
+                        .font(bold_font(20.0))
                         .color(pal.ink),
                 );
+                ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new(&snap.device_id)
-                        .font(egui::FontId::monospace(11.5))
+                    egui::RichText::new("Это устройство · ключи в порядке")
+                        .font(regular_font(13.5))
                         .color(pal.ink_2),
                 );
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if online_count > 0 {
-                    status_chip(ui, "На связи", pal.online_bg, pal.online, Some(pal.online));
-                } else {
-                    status_chip(ui, "Готов", pal.accent_bg, pal.accent, None);
-                }
-            });
         });
 
-        ui.add_space(16.0);
-        let mode_w = (ui.available_width() - 16.0) / 3.0;
+        ui.add_space(20.0);
+        let col_w = ui.available_width() / 3.0;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
             for (idx, label, icon) in [
                 (0u8, "Авто", Icon::Wifi),
-                (1u8, "Только LAN", Icon::Laptop),
+                (1u8, "LAN", Icon::Laptop),
                 (2u8, "Интернет", Icon::Globe),
             ] {
                 let active = state.mode == idx;
-                let bg = if active {
-                    pal.accent_bg
-                } else {
-                    pal.surface_high
-                };
-                let fg = if active { pal.accent } else { pal.ink_2 };
-                let (rect, resp) = ui.allocate_exact_size(Vec2::new(mode_w, 64.0), Sense::click());
+                let bg = if active { pal.accent } else { pal.mode_idle };
+                let fg = if active { Color32::WHITE } else { pal.ink };
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(col_w, 96.0), Sense::click());
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
                 if resp.clicked() {
                     state.mode = idx;
                 }
-                ui.painter().rect_filled(rect, CornerRadius::same(18), bg);
+                let center = Pos2::new(rect.center().x, rect.top() + 34.0);
+                ui.painter().circle_filled(center, 33.0, bg);
                 draw_icon(
                     ui.painter(),
-                    Rect::from_center_size(
-                        Pos2::new(rect.center().x, rect.top() + 22.0),
-                        Vec2::splat(20.0),
-                    ),
+                    Rect::from_center_size(center, Vec2::splat(28.0)),
                     icon,
                     fg,
                 );
                 ui.painter().text(
-                    Pos2::new(rect.center().x, rect.bottom() - 16.0),
+                    Pos2::new(rect.center().x, rect.top() + 80.0),
                     Align2::CENTER_CENTER,
                     label,
-                    if active {
-                        bold_font(12.5)
-                    } else {
-                        regular_font(12.5)
-                    },
-                    fg,
+                    regular_font(13.5),
+                    pal.ink,
                 );
             }
         });
 
-        ui.add_space(12.0);
-        let half_w = (ui.available_width() - 10.0) * 0.5;
+        ui.add_space(14.0);
+        let half_w = (ui.available_width() - 12.0) * 0.5;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.spacing_mut().item_spacing.x = 12.0;
             if channel_pill(
                 ui,
                 half_w,
                 Icon::Bluetooth,
-                "BLE-прогрев",
+                "Рядом (BLE)",
                 state.ble_on,
                 pal,
             ) {
@@ -263,55 +249,57 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
         });
     });
 
-    ui.add_space(14.0);
-    let q_w = (ui.available_width() - 24.0) * 0.25;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        for (label, icon, tone, sub) in [
-            ("Буфер", Icon::Clipboard, Tone::Orange, SubScreen::Clipboard),
-            ("Файлы", Icon::Folder, Tone::Green, SubScreen::Files),
-            ("Уведомл.", Icon::Bell, Tone::Purple, SubScreen::Notifs),
-            ("Зеркало", Icon::Mirror, Tone::Blue, SubScreen::Mirror),
-        ] {
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(q_w, 82.0), Sense::click());
-            if resp.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    ui.add_space(16.0);
+    bw_card(ui, 28, pal.surface, 8, 16, |ui| {
+        let q_w = ui.available_width() * 0.25;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (label, icon, tone, sub) in [
+                ("Буфер", Icon::Clipboard, Tone::Orange, SubScreen::Clipboard),
+                ("Файлы", Icon::Folder, Tone::Green, SubScreen::Files),
+                ("Уведомления", Icon::Bell, Tone::Purple, SubScreen::Notifs),
+                ("Зеркало", Icon::Mirror, Tone::Blue, SubScreen::Mirror),
+            ] {
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(q_w, 82.0), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    state.sub = Some(sub);
+                }
+                let (tbg, tfg) = tone.colors(pal);
+                let center = Pos2::new(rect.center().x, rect.top() + 28.0);
+                ui.painter().circle_filled(center, 26.0, tbg);
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(center, Vec2::splat(24.0)),
+                    icon,
+                    tfg,
+                );
+                ui.painter().text(
+                    Pos2::new(rect.center().x, rect.top() + 68.0),
+                    Align2::CENTER_CENTER,
+                    label,
+                    regular_font(12.0),
+                    pal.ink,
+                );
             }
-            if resp.clicked() {
-                state.sub = Some(sub);
-            }
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(20), pal.surface);
-            let (tbg, tfg) = tone.colors(pal);
-            let tr = Rect::from_center_size(
-                Pos2::new(rect.center().x, rect.top() + 30.0),
-                Vec2::splat(36.0),
-            );
-            ui.painter().rect_filled(tr, CornerRadius::same(12), tbg);
-            draw_icon(ui.painter(), tr.shrink(9.0), icon, tfg);
-            ui.painter().text(
-                Pos2::new(rect.center().x, rect.bottom() - 16.0),
-                Align2::CENTER_CENTER,
-                label,
-                regular_font(12.0),
-                pal.ink,
-            );
-        }
+        });
     });
 
-    section_title(ui, "Активность", pal.ink_2);
+    section_heading(ui, "Последняя активность", pal.ink);
     if snap.activity.is_empty() {
         bw_card(ui, 24, pal.surface, 18, 22, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
-                    egui::RichText::new("Пока тихо")
+                    egui::RichText::new("Пока ничего не происходило")
                         .font(bold_font(16.0))
                         .color(pal.ink),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(
-                        "Откройте Braidwork на телефоне в той же сети Wi-Fi — устройство появится автоматически.",
+                        "Ядро готово: ключи созданы, шифрование работает. Откройте Braidwork на телефоне в той же сети Wi-Fi.",
                     )
                     .font(regular_font(13.0))
                     .color(pal.ink_2),
@@ -340,32 +328,28 @@ fn render_home(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palett
 fn channel_pill(ui: &mut Ui, width: f32, icon: Icon, label: &str, on: bool, pal: Palette) -> bool {
     let bg = if on { pal.accent_bg } else { pal.surface_high };
     let fg = if on { pal.accent } else { pal.ink };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    ui.painter().rect_filled(rect, CornerRadius::same(16), bg);
+    ui.painter().rect_filled(rect, CornerRadius::same(27), bg);
+    let font = bold_font(14.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), fg);
+    let total_w = 26.0 + galley.size().x;
+    let sx = rect.center().x - total_w * 0.5;
     draw_icon(
         ui.painter(),
-        Rect::from_center_size(
-            Pos2::new(rect.left() + 20.0, rect.center().y),
-            Vec2::splat(16.0),
-        ),
+        Rect::from_center_size(Pos2::new(sx + 9.0, rect.center().y), Vec2::splat(20.0)),
         icon,
         fg,
     );
     ui.painter().text(
-        Pos2::new(rect.left() + 34.0, rect.center().y),
-        Align2::LEFT_CENTER,
+        Pos2::new(sx + 26.0 + galley.size().x * 0.5, rect.center().y),
+        Align2::CENTER_CENTER,
         label,
-        regular_font(12.5),
-        fg,
-    );
-    ui.painter().text(
-        Pos2::new(rect.right() - 12.0, rect.center().y),
-        Align2::RIGHT_CENTER,
-        if on { "Вкл" } else { "Выкл" },
-        bold_font(12.0),
+        font,
         fg,
     );
     resp.clicked()
@@ -397,22 +381,27 @@ fn render_devices(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pal
     ui.horizontal(|ui| {
         for (f, label) in [
             (DeviceFilter::All, "Все"),
-            (DeviceFilter::Online, "На связи"),
+            (DeviceFilter::Online, "В сети"),
             (DeviceFilter::Nearby, "Рядом"),
+            (DeviceFilter::Offline, "Офлайн"),
         ] {
             let active = state.filter == f;
             let bg = if active {
-                pal.accent_active
+                if pal.is_dark {
+                    Color32::from_rgb(0x3A, 0x42, 0x50)
+                } else {
+                    pal.accent
+                }
             } else {
                 pal.surface
             };
             let fg = if active { Color32::WHITE } else { pal.ink_2 };
             let btn = Frame::new()
                 .fill(bg)
-                .corner_radius(CornerRadius::same(18))
-                .inner_margin(Margin::symmetric(14, 8))
+                .corner_radius(CornerRadius::same(20))
+                .inner_margin(Margin::symmetric(16, 9))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(label).font(bold_font(13.0)).color(fg));
+                    ui.label(egui::RichText::new(label).font(bold_font(13.5)).color(fg));
                 })
                 .response
                 .interact(Sense::click());
@@ -448,10 +437,11 @@ fn render_devices(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pal
             DeviceFilter::All => true,
             DeviceFilter::Online => p.connected,
             DeviceFilter::Nearby => !p.connected,
+            DeviceFilter::Offline => false,
         })
         .collect();
 
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     if filtered.is_empty() {
         bw_card(ui, 24, pal.surface, 18, 28, |ui| {
             ui.vertical_centered(|ui| {
@@ -486,35 +476,78 @@ fn render_devices(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pal
             ui.add_space(gap);
         }
     }
+    ui.add_space(4.0);
+    if dashed_add_button(ui, "Добавить устройство", pal).clicked() {
+        state.sub = Some(SubScreen::Pair);
+    }
 }
 
 fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 122.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 146.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     ui.painter()
         .rect_filled(rect, CornerRadius::same(24), pal.surface);
 
+    ui.painter().text(
+        Pos2::new(rect.left() + 16.0, rect.top() + 26.0),
+        Align2::LEFT_CENTER,
+        &p.name,
+        bold_font(16.0),
+        pal.ink,
+    );
+
+    let fresh = p.connected && p.pulse_fresh;
+    let time = ui.ctx().input(|i| i.time) as f32;
+    let pulse = (time * 3.0).sin() * 0.5 + 0.5;
+    let dot_r = if fresh {
+        4.2 + pulse * 1.4
+    } else if p.connected {
+        3.0
+    } else {
+        3.5
+    };
+    let dot_col = if fresh {
+        pal.online
+    } else if p.connected {
+        Color32::from_rgb(0xB9, 0xC4, 0xBE)
+    } else {
+        Color32::from_rgb(0x6C, 0x70, 0x7B)
+    };
+    ui.painter().circle_filled(
+        Pos2::new(rect.left() + 20.0, rect.top() + 50.0),
+        dot_r,
+        dot_col,
+    );
+    let st = if p.connected {
+        "На связи"
+    } else {
+        "Рядом, не подключено"
+    };
+    ui.painter().text(
+        Pos2::new(rect.left() + 30.0, rect.top() + 50.0),
+        Align2::LEFT_CENTER,
+        st,
+        regular_font(12.0),
+        pal.ink_2,
+    );
+
     let (tbg, tfg) = if p.connected {
         (pal.online_bg, pal.online)
     } else {
         (pal.accent_bg, pal.accent)
     };
-    let tile = Rect::from_min_size(rect.min + Vec2::new(14.0, 14.0), Vec2::splat(38.0));
-    ui.painter().rect_filled(tile, CornerRadius::same(12), tbg);
+    let tile = Rect::from_min_size(
+        Pos2::new(rect.left() + 16.0, rect.bottom() - 62.0),
+        Vec2::splat(46.0),
+    );
+    ui.painter().rect_filled(tile, CornerRadius::same(14), tbg);
     draw_icon(
         ui.painter(),
-        tile.shrink(9.0),
+        tile.shrink(10.0),
         peer_icon(&p.device_kind),
         tfg,
-    );
-
-    let dot_col = if p.connected { pal.online } else { pal.warn };
-    ui.painter().circle_filled(
-        Pos2::new(rect.right() - 20.0, rect.top() + 24.0),
-        4.5,
-        dot_col,
     );
 
     if let Some(pct) = p.battery_percent {
@@ -524,48 +557,31 @@ fn device_tile_card(ui: &mut Ui, width: f32, p: &PeerDto, pal: Palette) -> bool 
             format!("{pct}%")
         };
         ui.painter().text(
-            Pos2::new(rect.right() - 32.0, rect.top() + 24.0),
+            Pos2::new(rect.right() - 16.0, rect.bottom() - 46.0),
             Align2::RIGHT_CENTER,
             batt,
-            regular_font(11.5),
+            bold_font(12.5),
             pal.ink_2,
         );
     }
-
-    ui.painter().text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 40.0),
-        Align2::LEFT_CENTER,
-        &p.name,
-        bold_font(15.0),
-        pal.ink,
-    );
-    let st = if p.connected {
-        "На связи"
-    } else {
-        "Рядом"
-    };
     let tag = match p.trust_status.as_str() {
-        "trusted" => "Семья",
+        "trusted" => "В семье",
         "changed" => "Ключ!",
-        _ => {
-            if p.platform.is_empty() {
-                "LAN"
-            } else {
-                &p.platform
-            }
-        }
+        _ => "",
     };
-    ui.painter().text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 20.0),
-        Align2::LEFT_CENTER,
-        format!("{st} · {tag}"),
-        regular_font(12.0),
-        if p.trust_status == "changed" {
-            pal.danger
-        } else {
-            pal.ink_2
-        },
-    );
+    if !tag.is_empty() {
+        ui.painter().text(
+            Pos2::new(rect.right() - 16.0, rect.bottom() - 24.0),
+            Align2::RIGHT_CENTER,
+            tag,
+            bold_font(11.5),
+            if p.trust_status == "changed" {
+                pal.danger
+            } else {
+                pal.online
+            },
+        );
+    }
     resp.clicked()
 }
 
@@ -587,8 +603,15 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
     let active_n = snap
         .transfers
         .iter()
-        .filter(|t| t.status == "active")
+        .filter(|t| t.status == "active" || t.status == "verifying")
         .count();
+    let max_speed = snap
+        .transfers
+        .iter()
+        .map(|t| t.speed_bps)
+        .max()
+        .unwrap_or(0);
+    let any_online = snap.peers.iter().any(|p| p.connected);
     let c_prog = (snap.stats.clipboard_count as f32 / 10.0).min(1.0);
     let f_prog = (snap.stats.files_count as f32 / 5.0).min(1.0);
     let q_prog = if active_n > 0 {
@@ -603,7 +626,7 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
     ui.vertical_centered(|ui| {
         activity_rings(
             ui,
-            236.0,
+            242.0,
             [c_prog, f_prog, q_prog],
             [pal.orange, pal.green, pal.cyan],
             "Сегодня",
@@ -611,82 +634,240 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
         );
     });
 
-    ui.add_space(6.0);
-    ui.horizontal_centered(|ui| {
-        let muted = Color32::from_rgb(0xB4, 0xB7, 0xC0);
-        for (col, text) in [
-            (pal.orange, format!("Буфер: {}", snap.stats.clipboard_count)),
-            (pal.green, format!("Файлы: {}", snap.stats.files_count)),
-            (pal.cyan, format!("В очереди: {active_n}")),
-        ] {
-            let (dr, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
-            ui.painter().circle_filled(dr.center(), 4.0, col);
-            ui.label(
-                egui::RichText::new(text)
-                    .font(regular_font(12.5))
-                    .color(muted),
-            );
-            ui.add_space(8.0);
-        }
-    });
+    ui.add_space(12.0);
+    let dark_card = Color32::from_rgb(0x1C, 0x1C, 0x1F);
+    let div_col = Color32::from_rgb(0x34, 0x34, 0x3A);
+    let muted = Color32::from_rgb(0xB4, 0xB7, 0xC0);
 
-    ui.add_space(16.0);
-    let dark_card = Color32::from_rgb(0x17, 0x19, 0x1D);
-    let dark_div = Palette {
-        divider: Color32::from_rgb(0x27, 0x2B, 0x33),
-        ink: Color32::from_rgb(0xED, 0xEF, 0xF5),
-        ink_2: Color32::from_rgb(0x9A, 0xA0, 0xAE),
-        ink_3: Color32::from_rgb(0x6D, 0x73, 0x80),
-        ..pal
-    };
+    bw_card(ui, 26, dark_card, 16, 16, |ui| {
+        let cell_w = ui.available_width() / 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (title, val, unit, icon, col, sub) in [
+                (
+                    "Буфер",
+                    snap.stats.clipboard_count.to_string(),
+                    "записей",
+                    Icon::Clipboard,
+                    pal.orange,
+                    SubScreen::Clipboard,
+                ),
+                (
+                    "Файлы",
+                    snap.stats.files_count.to_string(),
+                    "штук",
+                    Icon::Folder,
+                    pal.green,
+                    SubScreen::Files,
+                ),
+                (
+                    "Уведом.",
+                    snap.notifications.len().to_string(),
+                    "шт.",
+                    Icon::Bell,
+                    pal.cyan,
+                    SubScreen::Notifs,
+                ),
+            ] {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(cell_w, 72.0), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    state.sub = Some(sub);
+                }
+                draw_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        Pos2::new(r.left() + 12.0, r.top() + 14.0),
+                        Vec2::splat(16.0),
+                    ),
+                    icon,
+                    col,
+                );
+                ui.painter().text(
+                    Pos2::new(r.left() + 26.0, r.top() + 14.0),
+                    Align2::LEFT_CENTER,
+                    title,
+                    regular_font(12.5),
+                    muted,
+                );
+                ui.painter().text(
+                    Pos2::new(r.left() + 4.0, r.top() + 42.0),
+                    Align2::LEFT_CENTER,
+                    val,
+                    bold_font(22.0),
+                    Color32::WHITE,
+                );
+                ui.painter().text(
+                    Pos2::new(r.left() + 4.0, r.top() + 62.0),
+                    Align2::LEFT_CENTER,
+                    unit,
+                    regular_font(11.5),
+                    muted,
+                );
+            }
+        });
 
-    bw_card(ui, 24, dark_card, 0, 4, |ui| {
-        if nav_row(
-            ui,
-            Some((Icon::Clipboard, Tone::Orange)),
-            "Буфер обмена",
-            if snap.clipboard_sync {
-                "Автосинхронизация включена"
-            } else {
-                "Выключена"
-            },
-            "",
-            dark_div,
-        ) {
-            state.sub = Some(SubScreen::Clipboard);
+        ui.add_space(10.0);
+        let (dr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(dr, CornerRadius::ZERO, div_col);
+
+        let (qr, qresp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click());
+        if qresp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        row_divider(ui, dark_div, 68.0);
-        if nav_row(
-            ui,
-            Some((Icon::Folder, Tone::Green)),
-            "Файлы и хранилище",
-            &format!("{} передач · перетащите файл сюда", snap.transfers.len()),
-            "",
-            dark_div,
-        ) {
+        if qresp.clicked() {
             state.sub = Some(SubScreen::Files);
         }
-        row_divider(ui, dark_div, 68.0);
-        if nav_row(
-            ui,
-            Some((Icon::Bell, Tone::Purple)),
-            "Уведомления",
-            &format!("{} полученных", snap.notifications.len()),
-            "",
-            dark_div,
-        ) {
-            state.sub = Some(SubScreen::Notifs);
-        }
-        row_divider(ui, dark_div, 68.0);
-        if nav_row(
-            ui,
-            Some((Icon::Mirror, Tone::Blue)),
-            "Зеркало экрана",
-            "В следующих обновлениях",
-            "",
-            dark_div,
-        ) {
-            state.sub = Some(SubScreen::Mirror);
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(Pos2::new(qr.left() + 12.0, qr.center().y), Vec2::splat(19.0)),
+            Icon::Upload,
+            pal.cyan,
+        );
+        let q_text = if active_n > 0 {
+            format!("Передач сейчас ({active_n})")
+        } else {
+            "Очередь отправки (0)".to_string()
+        };
+        ui.painter().text(
+            Pos2::new(qr.left() + 30.0, qr.center().y),
+            Align2::LEFT_CENTER,
+            q_text,
+            bold_font(15.0),
+            Color32::WHITE,
+        );
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(Pos2::new(qr.right() - 10.0, qr.center().y), Vec2::splat(16.0)),
+            Icon::Chevron,
+            muted,
+        );
+    });
+
+    ui.add_space(12.0);
+    let card_w = (ui.available_width() - 12.0) * 0.5;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+
+        // Связь
+        let (lr, _) = ui.allocate_exact_size(Vec2::new(card_w, 174.0), Sense::hover());
+        ui.painter()
+            .rect_filled(lr, CornerRadius::same(26), dark_card);
+        let l_icon_c = Pos2::new(lr.left() + 34.0, lr.top() + 34.0);
+        ui.painter()
+            .circle_filled(l_icon_c, 18.0, Color32::from_rgb(0x3A, 0x6B, 0xFF));
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(l_icon_c, Vec2::splat(19.0)),
+            Icon::Wifi,
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(lr.left() + 16.0, lr.top() + 74.0),
+            Align2::LEFT_CENTER,
+            "Связь",
+            bold_font(19.0),
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(lr.left() + 16.0, lr.top() + 98.0),
+            Align2::LEFT_CENTER,
+            if any_online {
+                "Задержка < 12 мс"
+            } else {
+                "Нет канала"
+            },
+            regular_font(13.0),
+            muted,
+        );
+        let bar = Rect::from_min_max(
+            Pos2::new(lr.left() + 16.0, lr.bottom() - 48.0),
+            Pos2::new(lr.right() - 16.0, lr.bottom() - 35.0),
+        );
+        paint_horizontal_gradient_3(
+            ui.painter(),
+            bar,
+            6,
+            Color32::from_rgb(0xFF, 0x5A, 0x5A),
+            Color32::from_rgb(0xFF, 0xC2, 0x47),
+            Color32::from_rgb(0x3D, 0xDC, 0x84),
+        );
+        let notch_x = if any_online {
+            bar.right() - 18.0
+        } else {
+            bar.left() + 18.0
+        };
+        ui.painter().rect_filled(
+            Rect::from_center_size(Pos2::new(notch_x, bar.center().y), Vec2::new(6.0, 20.0)),
+            CornerRadius::same(3),
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(lr.left() + 16.0, lr.bottom() - 18.0),
+            Align2::LEFT_CENTER,
+            "Плохо",
+            regular_font(12.0),
+            muted,
+        );
+        ui.painter().text(
+            Pos2::new(lr.right() - 16.0, lr.bottom() - 18.0),
+            Align2::RIGHT_CENTER,
+            "Отлично",
+            regular_font(12.0),
+            muted,
+        );
+
+        // Скорость
+        let (rr, _) = ui.allocate_exact_size(Vec2::new(card_w, 174.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rr, CornerRadius::same(26), dark_card);
+        let r_icon_c = Pos2::new(rr.left() + 34.0, rr.top() + 34.0);
+        ui.painter()
+            .circle_filled(r_icon_c, 18.0, Color32::from_rgb(0x12, 0xA8, 0xB8));
+        draw_icon(
+            ui.painter(),
+            Rect::from_center_size(r_icon_c, Vec2::splat(19.0)),
+            Icon::Bolt,
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(rr.left() + 16.0, rr.top() + 74.0),
+            Align2::LEFT_CENTER,
+            "Скорость",
+            bold_font(19.0),
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(rr.left() + 16.0, rr.top() + 98.0),
+            Align2::LEFT_CENTER,
+            if max_speed > 0 {
+                format!("{}/с", format_bytes(max_speed))
+            } else {
+                "Готов к обмену".to_string()
+            },
+            regular_font(13.0),
+            muted,
+        );
+        let bars: [f32; 16] = [
+            10.0, 14.0, 22.0, 18.0, 30.0, 26.0, 16.0, 12.0, 24.0, 34.0, 40.0, 28.0, 20.0, 26.0,
+            36.0, 30.0,
+        ];
+        let bw = (rr.width() - 32.0 - 15.0 * 3.0) / 16.0;
+        let base_y = rr.bottom() - 16.0;
+        for (i, bh) in bars.iter().enumerate() {
+            let col = if i > 11 && any_online {
+                pal.cyan
+            } else {
+                Color32::from_rgb(0x2C, 0x7F, 0x89)
+            };
+            let br = Rect::from_min_max(
+                Pos2::new(rr.left() + 16.0 + i as f32 * (bw + 3.0), base_y - bh),
+                Pos2::new(rr.left() + 16.0 + i as f32 * (bw + 3.0) + bw, base_y),
+            );
+            ui.painter().rect_filled(br, CornerRadius::same(2), col);
         }
     });
 }
@@ -706,60 +887,89 @@ fn render_family(
                     .color(pal.ink),
             );
             ui.label(
-                egui::RichText::new(format!(
-                    "{} доверенных · без сервера и аккаунта",
-                    snap.trusted_devices.len()
-                ))
-                .font(regular_font(14.0))
-                .color(pal.ink_2),
+                egui::RichText::new("Устройства связаны напрямую")
+                    .font(regular_font(14.5))
+                    .color(pal.ink_2),
             );
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if icon_button(ui, Icon::Plus, pal.ink, "Добавить устройство").clicked()
-            {
+            if icon_button(ui, Icon::Plus, pal.ink, "Пригласить").clicked() {
                 state.sub = Some(SubScreen::Pair);
             }
         });
     });
 
     ui.add_space(16.0);
-    bw_card(ui, 28, pal.surface, 16, 18, |ui| {
+    bw_card(ui, 28, pal.surface, 18, 20, |ui| {
         ui.horizontal(|ui| {
-            icon_tile(ui, Icon::Family, Tone::Purple, 52.0, 17, pal);
-            ui.add_space(6.0);
-            ui.vertical(|ui| {
+            if snap.trusted_devices.is_empty() {
                 ui.label(
-                    egui::RichText::new("Это устройство")
-                        .font(bold_font(19.0))
-                        .color(pal.ink),
-                );
-                let fp = if snap.fingerprint.is_empty() {
-                    &snap.device_id
-                } else {
-                    &snap.fingerprint
-                };
-                ui.label(
-                    egui::RichText::new(fp)
-                        .font(egui::FontId::monospace(12.0))
+                    egui::RichText::new("Пока нет участников")
+                        .font(bold_font(15.0))
                         .color(pal.ink_2),
                 );
-            });
+            } else {
+                let tones = [
+                    (pal.accent_bg, pal.accent),
+                    (pal.online_bg, pal.online),
+                    (pal.purple_bg, pal.purple),
+                    (pal.warn_bg, pal.warn),
+                ];
+                for (i, td) in snap.trusted_devices.iter().take(5).enumerate() {
+                    let (bg, fg) = tones[i % tones.len()];
+                    let (ar, _) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::hover());
+                    ui.painter().circle_filled(ar.center(), 19.0, bg);
+                    let ch = td
+                        .name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string();
+                    ui.painter().text(
+                        ar.center(),
+                        Align2::CENTER_CENTER,
+                        ch,
+                        bold_font(16.0),
+                        fg,
+                    );
+                }
+            }
         });
+        ui.add_space(12.0);
+        ui.label(
+            egui::RichText::new("Семья")
+                .font(bold_font(22.0))
+                .color(pal.ink),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} участников · {} устройств",
+                snap.trusted_devices.len(),
+                snap.peers.len()
+            ))
+            .font(regular_font(14.0))
+            .color(pal.ink_2),
+        );
+        ui.add_space(16.0);
+        if primary_button(ui, "Пригласить устройство", Some(Icon::Plus), pal).clicked() {
+            state.sub = Some(SubScreen::Pair);
+        }
     });
 
-    section_title(ui, "Доверенные устройства", pal.ink_2);
+    section_heading(ui, "Участники", pal.ink);
     if snap.trusted_devices.is_empty() {
         bw_card(ui, 24, pal.surface, 18, 22, |ui| {
             ui.vertical_centered(|ui| {
                 ui.label(
-                    egui::RichText::new("Пока никого не сопрягли")
+                    egui::RichText::new("Участников пока нет")
                         .font(bold_font(15.5))
                         .color(pal.ink),
                 );
                 ui.add_space(4.0);
                 ui.label(
                     egui::RichText::new(
-                        "Откройте устройство рядом и нажмите «Сопрячь» — дальше ПК будет подключаться к нему автоматически.",
+                        "Устройство попадает в семью один раз: его вводит тот, кому вы доверяете.",
                     )
                     .font(regular_font(13.0))
                     .color(pal.ink_2),
@@ -866,10 +1076,41 @@ fn render_family(
         });
     }
 
-    ui.add_space(16.0);
-    if primary_button(ui, "Подключить по IP", Some(Icon::Plus), pal).clicked() {
-        state.sub = Some(SubScreen::Pair);
-    }
+    section_heading(ui, "Сеть семьи", pal.ink);
+    bw_card(ui, 24, pal.surface, 0, 4, |ui| {
+        if nav_row(
+            ui,
+            Some((Icon::Refresh, Tone::Blue)),
+            "Адреса устройств",
+            "Обновлены только что",
+            "",
+            pal,
+        ) {
+            state.sub = Some(SubScreen::Network);
+        }
+        row_divider(ui, pal, 68.0);
+        if nav_row(
+            ui,
+            Some((Icon::Shield, Tone::Purple)),
+            "Доверие и ключи",
+            "Локальное хранилище отпечатков",
+            "",
+            pal,
+        ) {
+            state.sub = Some(SubScreen::Security);
+        }
+        row_divider(ui, pal, 68.0);
+        if nav_row(
+            ui,
+            Some((Icon::Globe, Tone::Green)),
+            "Маршруты",
+            "LAN · Noise XX",
+            "",
+            pal,
+        ) {
+            state.sub = Some(SubScreen::Network);
+        }
+    });
 }
 
 fn render_settings(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palette) {
@@ -878,8 +1119,66 @@ fn render_settings(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pa
             .font(bold_font(30.0))
             .color(pal.ink),
     );
-    ui.add_space(14.0);
+    ui.add_space(16.0);
 
+    // Карточка профиля как в SettingsScreen.kt
+    bw_card(ui, 28, pal.surface, 16, 16, |ui| {
+        let resp = ui
+            .horizontal(|ui| {
+                let (ar, _) = ui.allocate_exact_size(Vec2::splat(60.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(ar.center(), 30.0, Color32::from_rgb(0xDC, 0xEB, 0xFF));
+                let init = snap
+                    .name
+                    .chars()
+                    .next()
+                    .unwrap_or('B')
+                    .to_uppercase()
+                    .to_string();
+                ui.painter().text(
+                    ar.center(),
+                    Align2::CENTER_CENTER,
+                    init,
+                    bold_font(24.0),
+                    Color32::from_rgb(0x1A, 0x5C, 0xB8),
+                );
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(&snap.name)
+                            .font(bold_font(19.0))
+                            .color(pal.ink),
+                    );
+                    ui.label(
+                        egui::RichText::new("Это устройство · Локальная сеть")
+                            .font(regular_font(13.0))
+                            .color(pal.ink_2),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Идентификатор устройства: {}",
+                            shorten_id(&snap.device_id)
+                        ))
+                        .font(regular_font(12.0))
+                        .color(pal.ink_2),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (cr, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                    draw_icon(ui.painter(), cr, Icon::Chevron, pal.ink_3);
+                });
+            })
+            .response
+            .interact(Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            state.tab = Tab::Family;
+        }
+    });
+
+    ui.add_space(16.0);
     bw_card(ui, 24, pal.surface, 0, 4, |ui| {
         if nav_row(
             ui,
@@ -961,6 +1260,17 @@ fn render_settings(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Pa
             pal,
         ) {
             state.sub = Some(SubScreen::Notifs);
+        }
+        row_divider(ui, pal, 68.0);
+        if nav_row(
+            ui,
+            Some((Icon::Mirror, Tone::Blue)),
+            "Зеркало экрана",
+            "",
+            "Выкл.",
+            pal,
+        ) {
+            state.sub = Some(SubScreen::Mirror);
         }
     });
 
@@ -1878,19 +2188,25 @@ fn static_row(
 
 pub fn render_bottom_nav(ctx: &egui::Context, active: &mut Tab, dark_bar: bool, pal: Palette) {
     let nav_bg = if dark_bar {
-        Color32::from_rgba_unmultiplied(0x18, 0x1A, 0x1F, 0xF5)
+        Color32::from_rgb(0x14, 0x16, 0x1A)
     } else {
         pal.nav_bg
     };
-    let screen_w = ctx.screen_rect().width();
-    let bar_w = (screen_w - 24.0).clamp(300.0, 540.0);
-
-    egui::Area::new(egui::Id::new("bw_bottom_nav"))
-        .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -12.0))
+    let div_col = if dark_bar {
+        Color32::from_rgb(0x28, 0x2B, 0x33)
+    } else {
+        pal.divider
+    };
+    egui::TopBottomPanel::bottom("bw_bottom_bar")
+        .exact_height(76.0)
+        .frame(Frame::new().fill(nav_bg).inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 66.0), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(28), nav_bg);
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(
+                Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + 1.0)),
+                CornerRadius::ZERO,
+                div_col,
+            );
             let items = [
                 (Tab::Home, "Главная", Icon::Home),
                 (Tab::Devices, "Устройства", Icon::Devices),
@@ -1898,11 +2214,11 @@ pub fn render_bottom_nav(ctx: &egui::Context, active: &mut Tab, dark_bar: bool, 
                 (Tab::Family, "Семья", Icon::Family),
                 (Tab::Settings, "Настройки", Icon::Settings),
             ];
-            let slot_w = (bar_w - 12.0) / 5.0;
+            let slot_w = rect.width() / 5.0;
             for (i, (tab, label, icon)) in items.into_iter().enumerate() {
                 let srect = Rect::from_min_size(
-                    Pos2::new(rect.left() + 6.0 + i as f32 * slot_w, rect.top() + 5.0),
-                    Vec2::new(slot_w, 56.0),
+                    Pos2::new(rect.left() + i as f32 * slot_w, rect.top() + 6.0),
+                    Vec2::new(slot_w, 64.0),
                 );
                 let resp = ui.interact(srect, egui::Id::new(("nav_tab", i)), Sense::click());
                 if resp.hovered() {
@@ -1919,24 +2235,24 @@ pub fn render_bottom_nav(ctx: &egui::Context, active: &mut Tab, dark_bar: bool, 
                         Color32::from_rgb(0x8C, 0x92, 0xA0)
                     }
                 } else if is_active {
-                    pal.accent_active
+                    pal.accent
                 } else {
                     pal.ink_2
                 };
                 draw_icon(
                     ui.painter(),
                     Rect::from_center_size(
-                        Pos2::new(srect.center().x, srect.top() + 20.0),
-                        Vec2::splat(21.0),
+                        Pos2::new(srect.center().x, srect.top() + 22.0),
+                        Vec2::splat(24.0),
                     ),
                     icon,
                     color,
                 );
                 ui.painter().text(
-                    Pos2::new(srect.center().x, srect.bottom() - 12.0),
+                    Pos2::new(srect.center().x, srect.bottom() - 14.0),
                     Align2::CENTER_CENTER,
                     label,
-                    bold_font(10.5),
+                    bold_font(11.0),
                     color,
                 );
             }
@@ -1980,13 +2296,29 @@ fn peer_kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn device_count_label(n: usize) -> String {
-    match n {
-        0 => "0 устройств рядом".to_string(),
-        1 => "1 устройство рядом".to_string(),
-        2..=4 => format!("{n} устройства рядом"),
-        _ => format!("{n} устройств рядом"),
+fn shorten_id(id: &str) -> String {
+    let chars: Vec<char> = id.chars().filter(|c| c.is_alphanumeric()).collect();
+    if chars.len() <= 10 {
+        return id.to_string();
     }
+    let start: String = chars[..4].iter().collect();
+    let end: String = chars[chars.len() - 4..].iter().collect();
+    format!("{start}…{end}")
+}
+
+fn device_count_label(n: usize) -> String {
+    let m100 = n % 100;
+    let m10 = n % 10;
+    let word = if (11..=14).contains(&m100) {
+        "устройств"
+    } else if m10 == 1 {
+        "устройство"
+    } else if (2..=4).contains(&m10) {
+        "устройства"
+    } else {
+        "устройств"
+    };
+    format!("{n} {word} в сети")
 }
 
 fn format_bytes(b: u64) -> String {

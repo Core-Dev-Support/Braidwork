@@ -80,6 +80,10 @@ impl eframe::App for BraidworkApp {
             })
             .inner_margin(Margin::ZERO);
 
+        if self.ui_state.sub.is_none() {
+            render_bottom_nav(ctx, &mut self.ui_state.tab, is_share, pal);
+        }
+
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ctx, |ui| {
@@ -107,7 +111,7 @@ impl eframe::App for BraidworkApp {
                                 left: 16,
                                 right: 16,
                                 top: 18,
-                                bottom: if self.ui_state.sub.is_none() { 96 } else { 28 },
+                                bottom: 24,
                             })
                             .show(ui, |ui| {
                                 render_content(
@@ -120,10 +124,6 @@ impl eframe::App for BraidworkApp {
                             });
                     });
             });
-
-        if self.ui_state.sub.is_none() {
-            render_bottom_nav(ctx, &mut self.ui_state.tab, is_share, pal);
-        }
 
         if hovering_files {
             egui::Area::new(egui::Id::new("bw_drop_overlay"))
