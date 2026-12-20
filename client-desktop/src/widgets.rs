@@ -249,7 +249,9 @@ pub fn dashed_add_button(ui: &mut Ui, label: &str, pal: Palette) -> Response {
         Pos2::new(rect.right(), rect.bottom() - r),
     );
     let font = bold_font(15.0);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), fg);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), fg);
     let total_w = 24.0 + galley.size().x;
     let sx = rect.center().x - total_w * 0.5;
     let ir = Rect::from_center_size(Pos2::new(sx + 8.0, rect.center().y), Vec2::splat(18.0));

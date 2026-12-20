@@ -723,7 +723,10 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
         }
         draw_icon(
             ui.painter(),
-            Rect::from_center_size(Pos2::new(qr.left() + 12.0, qr.center().y), Vec2::splat(19.0)),
+            Rect::from_center_size(
+                Pos2::new(qr.left() + 12.0, qr.center().y),
+                Vec2::splat(19.0),
+            ),
             Icon::Upload,
             pal.cyan,
         );
@@ -741,7 +744,10 @@ fn render_share(ui: &mut Ui, state: &mut UiState, snap: &AppSnapshot, pal: Palet
         );
         draw_icon(
             ui.painter(),
-            Rect::from_center_size(Pos2::new(qr.right() - 10.0, qr.center().y), Vec2::splat(16.0)),
+            Rect::from_center_size(
+                Pos2::new(qr.right() - 10.0, qr.center().y),
+                Vec2::splat(16.0),
+            ),
             Icon::Chevron,
             muted,
         );
@@ -926,13 +932,8 @@ fn render_family(
                         .unwrap_or('?')
                         .to_uppercase()
                         .to_string();
-                    ui.painter().text(
-                        ar.center(),
-                        Align2::CENTER_CENTER,
-                        ch,
-                        bold_font(16.0),
-                        fg,
-                    );
+                    ui.painter()
+                        .text(ar.center(), Align2::CENTER_CENTER, ch, bold_font(16.0), fg);
                 }
             }
         });
@@ -952,7 +953,8 @@ fn render_family(
             .color(pal.ink_2),
         );
         ui.add_space(16.0);
-        if primary_button(ui, "Пригласить устройство", Some(Icon::Plus), pal).clicked() {
+        if primary_button(ui, "Пригласить устройство", Some(Icon::Plus), pal).clicked()
+        {
             state.sub = Some(SubScreen::Pair);
         }
     });
